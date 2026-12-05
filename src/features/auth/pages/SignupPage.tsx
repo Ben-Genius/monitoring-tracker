@@ -162,8 +162,8 @@ export default function SignupPage() {
                     <AuthInput id="invite-name" name="name" autoComplete="name" value={name}
                         onChange={(e) => setName(e.target.value)} required />
                 </Field>
-                <Field id="new-password" label="Create a password" hint="At least 6 characters.">
-                    <PasswordInput id="new-password" name="new-password" autoComplete="new-password" minLength={6}
+                <Field id="new-password" label="Create a password" hint="At least 8 characters.">
+                    <PasswordInput id="new-password" name="new-password" autoComplete="new-password" minLength={8}
                         value={password} onChange={(e) => setPassword(e.target.value)} required aria-describedby="new-password-hint" />
                 </Field>
                 {submitError && <AuthError>{submitError}</AuthError>}
