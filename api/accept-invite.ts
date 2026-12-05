@@ -29,8 +29,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) {
         return res.status(400).json({ error: 'Invalid or expired invitation link.' });
     }
-    if (typeof password !== 'string' || password.length < 6) {
-        return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    // Same minimum as sign-up and password reset (StartPage, ResetPasswordPage).
+    if (typeof password !== 'string' || password.length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters.' });
     }
     const fullName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
 
