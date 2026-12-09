@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, Check, Copy, KeyRound, ListChecks, Mail, MessageSquareText, RotateCcw, UserPlus } from 'lucide-react';
+import { Ban, Check, Copy, KeyRound, ListChecks, Mail, MessageSquareText, Network, RotateCcw, UserPlus } from 'lucide-react';
 import { DialogShell } from '@/components/ui/dialog-shell';
 import { cn, getCompanyTheme } from '@/lib/utils';
 import { tx } from '@/features/dashboard/components/tokens';
-import { inviteLink, setUserAccess, type Person } from '../hooks/usePeople';
+import { inviteLink, setManager, setUserAccess, type Person } from '../hooks/usePeople';
 import { ACCESS, ROLES, ago, expiry, initials, inviteMessage } from '../utils/people';
 
 interface Props {
@@ -16,9 +16,14 @@ interface Props {
     /** Admin, and the deactivation check is installed. */
     canManageAccess: boolean;
     onAccessChanged: () => void;
+    /** Everyone loaded on the page, to name their manager and reports. */
+    people: Person[];
+    /** People this viewer may pick as the manager; empty when they cannot change it. */
+    managerChoices: Person[];
+    onManagerChanged: () => void;
 }
 
-export default function PersonPanel({ person: p, onClose, onInvite, canInvite, isSelf, canManageAccess, onAccessChanged }: Props) {
+export default function PersonPanel({ person: p, onClose, onInvite, canInvite, isSelf, canManageAccess, onAccessChanged, people, managerChoices, onManagerChanged }: Props) {
     const [copied, setCopied] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -64,6 +69,8 @@ export default function PersonPanel({ person: p, onClose, onInvite, canInvite, i
                         </p>
                     </div>
                 </div>
+
+                <ReportingLine person={p} people={people} choices={managerChoices} onChanged={onManagerChanged} />
 
                 {/* Access */}
                 <section aria-labelledby="pp-access" className="rounded-[12px] border border-line p-4 dark:border-slate-800">
@@ -180,5 +187,73 @@ export default function PersonPanel({ person: p, onClose, onInvite, canInvite, i
                 </a>
             </div>
         </DialogShell>
+    );
+}
+
+/** Who they report to (editable where allowed) and who reports to them. */
+function ReportingLine({ person: p, people, choices, onChanged }: { person: Person; people: Person[]; choices: Person[]; onChanged: () => void }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [saved, setSaved] = useState<string | null>(null);
+    const manager = people.find(x => x.id === p.manager_id) ?? null;
+    const reports = people.filter(x => x.manager_id === p.id && x.access !== 'deactivated');
+    const canChange = choices.length > 0;
+    // A manager the viewer cannot pick (another company, say) still shows as the current value.
+    const options = manager && !choices.some(c => c.id === manager.id) ? [manager, ...choices] : choices;
+
+    const change = async (value: string) => {
+        setBusy(true); setError(null); setSaved(null);
+        try {
+            await setManager(p.id, value || null);
+            const next = people.find(x => x.id === value);
+            setSaved(next ? `${p.name.split(' ')[0]} now reports to ${next.name}.` : `${p.name.split(' ')[0]} no longer has a manager set.`);
+            onChanged();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'Who they report to could not be changed.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    if (!canChange && !manager && reports.length === 0) return null;
+    return (
+        <section aria-labelledby="pp-line" className="rounded-[12px] border border-line p-4 dark:border-slate-800">
+            <h3 id="pp-line" className={cn('flex items-center gap-2 text-sm font-semibold', tx.ink)}><Network className="h-4 w-4" aria-hidden /> Reporting line</h3>
+            {canChange ? (
+                <label className="mt-3 block">
+                    <span className={cn('block text-[12.5px] font-medium', tx.muted)}>Reports to</span>
+                    <select
+                        value={p.manager_id ?? ''}
+                        disabled={busy}
+                        onChange={e => change(e.target.value)}
+                        className="mt-1 h-10 w-full cursor-pointer rounded-[8px] border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-progress disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    >
+                        <option value="">No one set (their company's leads are told)</option>
+                        {options.map(m => <option key={m.id} value={m.id}>{m.name} · {ROLES[m.role]?.label ?? m.role}{m.company_name && m.company_id !== p.company_id ? ` · ${m.company_name}` : ''}</option>)}
+                    </select>
+                </label>
+            ) : (
+                <p className={cn('mt-2 text-[13px]', tx.ink)}>
+                    <span className={tx.muted}>Reports to </span>{manager ? <span className="font-semibold">{manager.name}</span> : <span className={tx.muted}>no one set</span>}
+                </p>
+            )}
+            <p className={cn('mt-2 text-[12.5px]', tx.muted)}>
+                {manager?.role === 'executive'
+                    ? 'The executive follows their work through the morning brief; stalled tasks go to the company\'s leads.'
+                    : manager
+                        ? `When ${p.name.split(' ')[0]}'s work stalls, ${manager.name.split(' ')[0]} is told before anyone else.`
+                        : 'With no manager set, stalled work goes to every lead in their company.'}
+            </p>
+            {saved && <p role="status" className={cn('mt-2 text-[13px] font-semibold', tx.ink)}>{saved}</p>}
+            {error && <p role="alert" className="mt-2 text-[13px] font-semibold text-blocked dark:text-red-300">{error}</p>}
+            {reports.length > 0 && (
+                <div className="mt-3 border-t border-line pt-3 dark:border-slate-800">
+                    <p className={cn('text-[12.5px] font-medium', tx.muted)}>{reports.length} {reports.length === 1 ? 'person reports' : 'people report'} to {p.name.split(' ')[0]}</p>
+                    <ul className={cn('mt-1 space-y-0.5 text-[13px]', tx.ink)}>
+                        {reports.map(r => <li key={r.id}>{r.name}{r.open > 0 && <span className={tx.muted}> · {r.open} open{r.overdue ? `, ${r.overdue} late` : ''}</span>}</li>)}
+                    </ul>
+                </div>
+            )}
+        </section>
     );
 }

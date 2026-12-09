@@ -20,6 +20,7 @@ export interface Invite {
     token: string;
     company_id: string | null;
     company_name: string | null;
+    manager_id: string | null;
     created_at: string;
     expires_at: string | null;
     invited_by_name: string | null;
@@ -32,6 +33,8 @@ export interface Person {
     role: Role;
     company_id: string | null;
     company_name: string | null;
+    /** Who they report to; null when no one is set. */
+    manager_id: string | null;
     created_at: string | null;
     open: number;
     blocked: number;
@@ -53,6 +56,8 @@ export interface PeopleData {
     accessKnown: boolean;
     /** False until the deactivation migration is applied; hides the controls rather than offering a broken one. */
     deactivationAvailable: boolean;
+    /** False until the reporting-lines migration is applied; hides the manager controls. */
+    reportingLinesAvailable: boolean;
     unassignedOpen: number;
 }
 
@@ -66,26 +71,35 @@ export function usePeople({ companyId, enabled = true }: Options) {
         queryKey: ['people', companyId ?? 'all'],
         enabled,
         queryFn: async (): Promise<PeopleData> => {
-            let usersQ = supabase.from('users').select('id, name, email, role, company_id, created_at, company:companies(name)').order('name');
-            let invitesQ = supabase.from('pending_invites').select('id, name, email, role, token, company_id, created_at, expires_at, invited_by, company:companies(name)').eq('used', false).order('created_at', { ascending: false });
-            if (companyId) {
-                usersQ = usersQ.eq('company_id', companyId);
-                invitesQ = invitesQ.eq('company_id', companyId);
-            }
+            // manager_id arrives with the reporting-lines migration. Without it the
+            // query fails on the unknown column, so ask again without it rather
+            // than losing the whole page.
+            const peopleQueries = (withManager: boolean) => {
+                const m = withManager ? ' manager_id,' : '';
+                let usersQ = supabase.from('users').select(`id, name, email, role, company_id,${m} created_at, company:companies(name)`).order('name');
+                let invitesQ = supabase.from('pending_invites').select(`id, name, email, role, token, company_id,${m} created_at, expires_at, invited_by, company:companies(name)`).eq('used', false).order('created_at', { ascending: false });
+                if (companyId) {
+                    usersQ = usersQ.eq('company_id', companyId);
+                    invitesQ = invitesQ.eq('company_id', companyId);
+                }
+                return Promise.all([usersQ, invitesQ]);
+            };
+            const missingColumn = (e: { code?: string } | null) => e?.code === '42703';
             const since = new Date(Date.now() - 90 * DAY).toISOString();
 
-            const [usersR, invitesR, companiesR, tasksR, auditR, accessR] = await Promise.all([
-                usersQ,
-                invitesQ,
+            const [[firstUsersR, firstInvitesR], companiesR, tasksR, auditR, accessR] = await Promise.all([
+                peopleQueries(true),
                 supabase.from('companies').select('id, name').order('name'),
                 supabase.from('tasks').select('assignee_id, stage, due_date, completed_at, project:projects(company_id), company_id').is('archived_at', null),
                 supabase.from('audit_log').select('user_id, summary, created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(4000),
                 supabase.rpc('people_access'),
             ]);
+            const reportingLinesAvailable = !missingColumn(firstUsersR.error) && !missingColumn(firstInvitesR.error);
+            const [usersR, invitesR] = reportingLinesAvailable ? [firstUsersR, firstInvitesR] : await peopleQueries(false);
             if (usersR.error) throw usersR.error;
             if (invitesR.error) throw invitesR.error;
 
-            type Row = { id: string; name: string; email: string; role: Role; company_id: string | null; created_at: string | null; company: { name: string } | null };
+            type Row = { id: string; name: string; email: string; role: Role; company_id: string | null; manager_id: string | null; created_at: string | null; company: { name: string } | null };
             const users = (usersR.data ?? []) as unknown as Row[];
             const byId = new Map(users.map(u => [u.id, u]));
             const now = Date.now();
@@ -100,6 +114,7 @@ export function usePeople({ companyId, enabled = true }: Options) {
             type InviteRow = Omit<Invite, 'company_name' | 'invited_by_name'> & { invited_by: string | null; company: { name: string } | null };
             const invites: Invite[] = ((invitesR.data ?? []) as unknown as InviteRow[]).map(i => ({
                 ...i,
+                manager_id: i.manager_id ?? null,
                 company_name: i.company?.name ?? null,
                 invited_by_name: i.invited_by ? byId.get(i.invited_by)?.name ?? null : null,
             }));
@@ -150,7 +165,7 @@ export function usePeople({ companyId, enabled = true }: Options) {
                     }
                 }
                 return {
-                    id: u.id, name: u.name, email: u.email, role: u.role, company_id: u.company_id,
+                    id: u.id, name: u.name, email: u.email, role: u.role, company_id: u.company_id, manager_id: u.manager_id ?? null,
                     company_name: u.company?.name ?? null, created_at: u.created_at,
                     open: l.open, blocked: l.blocked, overdue: l.overdue, doneLast30: l.done,
                     lastActivity: acts[0]?.created_at ?? null, activity: acts,
@@ -164,6 +179,7 @@ export function usePeople({ companyId, enabled = true }: Options) {
                 companies: (companiesR.data ?? []) as { id: string; name: string }[],
                 accessKnown: !!accessRows,
                 deactivationAvailable,
+                reportingLinesAvailable,
                 unassignedOpen,
             };
         },
@@ -171,10 +187,10 @@ export function usePeople({ companyId, enabled = true }: Options) {
 }
 
 /** Creates a single-use signup link. Throws a readable message on failure. */
-export async function createInvite(input: { name: string; email: string; role: Role; company_id: string }) {
+export async function createInvite(input: { name: string; email: string; role: Role; company_id: string; manager_id?: string | null }) {
     const { data, error } = await supabase
         .from('pending_invites')
-        .insert({ name: input.name.trim(), email: input.email.trim().toLowerCase(), role: input.role, company_id: input.company_id })
+        .insert({ name: input.name.trim(), email: input.email.trim().toLowerCase(), role: input.role, company_id: input.company_id, manager_id: input.manager_id || null })
         .select('id, token, expires_at')
         .single();
     if (error) {
@@ -183,7 +199,8 @@ export async function createInvite(input: { name: string; email: string; role: R
             /duplicate/i.test(msg) ? 'This email already has an invite waiting. Copy that link from the Invites list instead.'
                 : /fetch|network|failed to/i.test(msg) ? 'Commit could not reach the server, so no invite was made. Check your connection and try again.'
                     : /permission|policy|denied/i.test(msg) ? 'Your role cannot invite into this company. Ask an admin.'
-                        : 'The invite could not be created. Check the details and try again.'
+                        : /manager/i.test(msg) ? managerMessage(msg)
+                            : 'The invite could not be created. Check the details and try again.'
         );
     }
     track('user_invited', { role: input.role });
@@ -202,6 +219,25 @@ export async function setUserAccess(userId: string, active: boolean) {
                         : /fetch|network|failed to/i.test(msg) ? 'Commit could not reach the server, so nothing changed. Try again.'
                             : 'Access could not be changed. Try again.'
         );
+    }
+}
+
+/** Plain words for the reasons set_manager() and the invite check refuse. */
+function managerMessage(msg: string) {
+    return /own company/i.test(msg) ? 'Choose a manager from the same company.'
+        : /loop/i.test(msg) ? 'That person already reports to them, so this would make a loop.'
+            : /deactivated/i.test(msg) ? 'That manager no longer has access. Choose someone else.'
+                : /lead, an admin or the executive/i.test(msg) ? 'A manager must be a project lead, an admin or the executive.'
+                    : /only an admin/i.test(msg) ? 'Only an admin, or a lead for their own staff, can change who someone reports to.'
+                        : 'Who they report to could not be changed. Try again.';
+}
+
+/** Sets or clears who someone reports to. The database enforces who may do this. */
+export async function setManager(userId: string, managerId: string | null) {
+    const { error } = await supabase.rpc('set_manager', { p_user: userId, p_manager: managerId });
+    if (error) {
+        const msg = error.message ?? '';
+        throw new Error(/fetch|network|failed to/i.test(msg) ? 'Commit could not reach the server, so nothing changed. Try again.' : managerMessage(msg));
     }
 }
 

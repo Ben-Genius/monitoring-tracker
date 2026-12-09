@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -31,19 +31,28 @@ interface CreateTaskModalProps {
     open: boolean;
     onClose: () => void;
     initialProjectId?: string;
+    /**
+     * Adding to your own work: you are the owner, and writing it counts as
+     * accepting it. Used by My work, and for staff, who add tasks for
+     * themselves but do not assign work to others.
+     */
+    forSelf?: boolean;
 }
 
-export default function CreateTaskModal({ open, onClose, initialProjectId }: CreateTaskModalProps) {
+export default function CreateTaskModal({ open, onClose, initialProjectId, forSelf = false }: CreateTaskModalProps) {
     const { user } = useAuth();
     const createTask = useCreateTask();
     const canSeeAllCompanies = canViewAllCompanies(user);
     const { data: projects } = useProjects(canSeeAllCompanies ? undefined : user?.company_id);
     const [saveError, setSaveError] = useState<string | null>(null);
 
-    const { register, handleSubmit, control, formState: { errors, isSubmitting }, reset, watch } = useForm<TaskFormData>({
+    const { register, handleSubmit, control, formState: { errors, isSubmitting }, reset, watch, setValue } = useForm<TaskFormData>({
         resolver: zodResolver(taskSchema),
-        defaultValues: { priority: 'medium', project_id: initialProjectId, assignee_ids: [] },
+        defaultValues: { priority: 'medium', project_id: initialProjectId, assignee_ids: forSelf && user ? [user.id] : [] },
     });
+
+    // The owner is you, even if your profile finished loading after the form did.
+    useEffect(() => { if (open && forSelf && user) setValue('assignee_ids', [user.id]); }, [open, forSelf, user, setValue]);
 
     const selectedProject = projects?.find(p => p.id === watch('project_id'));
     const targetCompanyId = selectedProject?.company_id || (canSeeAllCompanies ? undefined : user?.company_id);
@@ -65,11 +74,12 @@ export default function CreateTaskModal({ open, onClose, initialProjectId }: Cre
                 : companyUsers?.find(u => u.id === data.assignee_ids[0])?.company_id ?? user?.company_id ?? undefined,
             assignee_ids: data.assignee_ids,
             assignee_id: data.assignee_ids[0], // The first person chosen is the owner.
+            ...(forSelf && user ? { acknowledged_at: new Date().toISOString(), acknowledged_by: user.id } : {}),
         };
         try {
             await createTask.mutateAsync(payload);
-            toast.success('Task created. It starts in Yet to start.');
-            reset();
+            toast.success(forSelf ? 'Added to your work.' : 'Task created. It starts in Yet to start.');
+            reset({ priority: 'medium', project_id: initialProjectId, assignee_ids: forSelf && user ? [user.id] : [] });
             close();
         } catch (error) {
             setSaveError(error instanceof Error ? error.message : 'The task could not be created. Try again.');
@@ -77,7 +87,8 @@ export default function CreateTaskModal({ open, onClose, initialProjectId }: Cre
     };
 
     return (
-        <DialogShell open={open} onClose={close} title="New task" description="New tasks start in Yet to start. Fields marked * are required." className="max-w-2xl">
+        <DialogShell open={open} onClose={close} title={forSelf ? 'Add to my work' : 'New task'}
+            description={forSelf ? 'You own it, so it counts as accepted. Fields marked * are required.' : 'New tasks start in Yet to start. Fields marked * are required.'} className="max-w-2xl">
             <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5 p-6">
                 <Field id="nt-title" label="Title" required error={errors.title?.message}>
                     <input id="nt-title" {...register('title')} placeholder="e.g. Pour first-floor slab, Block A" {...aria('nt-title', errors.title)} className={cn(fieldCls, errors.title && errorCls)} />
@@ -94,7 +105,7 @@ export default function CreateTaskModal({ open, onClose, initialProjectId }: Cre
                     </select>
                 </Field>
 
-                <Field id="nt-people" label="Owner and helpers" required error={errors.assignee_ids?.message} hint="The first person you choose owns the task.">
+                {!forSelf && <Field id="nt-people" label="Owner and helpers" required error={errors.assignee_ids?.message} hint="The first person you choose owns the task.">
                     <Controller
                         control={control}
                         name="assignee_ids"
@@ -110,7 +121,7 @@ export default function CreateTaskModal({ open, onClose, initialProjectId }: Cre
                             />
                         )}
                     />
-                </Field>
+                </Field>}
 
                 <div className="grid gap-5 sm:grid-cols-2">
                     <Field id="nt-priority" label="Priority">

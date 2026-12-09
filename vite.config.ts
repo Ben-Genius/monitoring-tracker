@@ -1,6 +1,7 @@
 import { defineConfig, type Connect } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { devApiRoutes } from './devApiRoutes'
 
 /**
  * Two pages: index.html is the public landing page (plain HTML, no app code)
@@ -27,7 +28,11 @@ export default defineConfig({
         react(),
         {
             name: 'app-shell-routes',
-            configureServer: server => { server.middlewares.use(appShellRoutes); },
+            configureServer: server => {
+                // Vercel functions in api/, for local dev only (see devApiRoutes.ts).
+                server.middlewares.use(devApiRoutes(server));
+                server.middlewares.use(appShellRoutes);
+            },
             configurePreviewServer: server => { server.middlewares.use(appShellRoutes); },
         },
     ],

@@ -13,10 +13,11 @@ import {
     type Announcements,
 } from '@dnd-kit/core';
 import { subDays } from 'date-fns';
-import { Plus, Search, List, LayoutGrid, UserRound, CalendarDays, GanttChart, Download } from 'lucide-react';
+import { Plus, Search, List, LayoutGrid, UserRound, Users, CalendarDays, GanttChart, Download } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useTasks, useRescheduleTask, Task } from '../hooks/useTasks';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useUsers } from '@/features/users/hooks/useUsers';
 import { Skeleton } from '@/components/ui/skeleton';
 import TaskCard from '../components/TaskCard';
 import TaskListView from '../components/TaskListView';
@@ -56,7 +57,9 @@ const segBtn = (on: boolean) => cn(
 
 export default function TaskBoardPage() {
     const { user } = useAuth();
-    const canCreateTask = canCoordinate(user) || user?.role === 'lead';
+    // Leads and coordinators assign work to anyone; staff add tasks for themselves.
+    const canCreateTask = !!user && user.role !== 'executive';
+    const createForSelf = user?.role === 'employee';
     const isStaff = user?.role === 'employee';
 
     const { selectedCompanyId } = useCompanyStore();
@@ -103,8 +106,16 @@ export default function TaskBoardPage() {
     const [mineOnly, setMineOnly] = useState(isStaff);
     const [mobileStage, setMobileStage] = useState<Task['stage']>('in_progress');
     useEffect(() => { setMineOnly(user?.role === 'employee'); }, [user?.role]);
+    // People who report to this user. "My team" only appears when there are some.
+    const { data: everyone } = useUsers();
+    const team = useMemo(() => new Set((everyone ?? [])
+        .filter(u => user && u.manager_id === user.id && !u.deactivated_at)
+        .map(u => u.id)), [everyone, user]);
+    const [teamOnly, setTeamOnly] = useState(false);
+    const toggleMine = () => { setMineOnly(m => !m); setTeamOnly(false); };
+    const toggleTeam = () => { setTeamOnly(t => !t); setMineOnly(false); };
     // A new search or filter starts collapsed again.
-    useEffect(() => { setExpanded(new Set()); }, [searchTerm, mineOnly]);
+    useEffect(() => { setExpanded(new Set()); }, [searchTerm, mineOnly, teamOnly]);
 
     // Highlight the card where it landed, so the person sees the move happened.
     const [justMoved, setJustMoved] = useState<string | null>(null);
@@ -135,13 +146,14 @@ export default function TaskBoardPage() {
         const q = searchTerm.trim().toLowerCase();
         return tasks.filter((task: Task) => {
             if (mineOnly && user && task.assignee_id !== user.id && !task.assignees?.some(a => a.user.id === user.id)) return false;
+            if (teamOnly && !(task.assignee_id && team.has(task.assignee_id)) && !task.assignees?.some(a => team.has(a.user.id))) return false;
             if (!q) return true;
             return task.title.toLowerCase().includes(q) ||
                 task.description?.toLowerCase().includes(q) ||
                 task.project?.name.toLowerCase().includes(q) ||
                 task.assignee?.name.toLowerCase().includes(q);
         });
-    }, [tasks, searchTerm, mineOnly, user]);
+    }, [tasks, searchTerm, mineOnly, teamOnly, team, user]);
 
     // Old finished work is history, not something to act on. Searching still finds it.
     const { visibleTasks, hiddenDone } = useMemo(() => {
@@ -293,7 +305,7 @@ export default function TaskBoardPage() {
                 </label>
                 <button
                     type="button"
-                    onClick={() => setMineOnly(m => !m)}
+                    onClick={toggleMine}
                     aria-pressed={mineOnly}
                     className={cn(
                         'inline-flex h-10 items-center gap-1.5 rounded-[8px] border px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-progress',
@@ -302,6 +314,20 @@ export default function TaskBoardPage() {
                 >
                     <UserRound className="h-4 w-4" aria-hidden /> My tasks
                 </button>
+                {team.size > 0 && (
+                    <button
+                        type="button"
+                        onClick={toggleTeam}
+                        aria-pressed={teamOnly}
+                        title={`Tasks owned by the ${team.size} ${team.size === 1 ? 'person' : 'people'} who report to you`}
+                        className={cn(
+                            'inline-flex h-10 items-center gap-1.5 rounded-[8px] border px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-progress',
+                            teamOnly ? 'border-ink bg-ink text-white dark:border-white dark:bg-white dark:text-ink' : 'border-line bg-surface text-ink hover:border-ink/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'
+                        )}
+                    >
+                        <Users className="h-4 w-4" aria-hidden /> My team
+                    </button>
+                )}
                 <div role="group" aria-label="Layout" className="ml-auto flex rounded-[8px] border border-line bg-surface p-0.5 dark:border-slate-700 dark:bg-slate-900">
                     <button type="button" aria-pressed={view === 'board'} onClick={() => setView('board')} className={segBtn(view === 'board')}>
                         <LayoutGrid className="h-4 w-4" aria-hidden /> Board
@@ -358,7 +384,7 @@ export default function TaskBoardPage() {
                                 {mobileTasks.map(task => <TaskCard key={task.id} {...cardProps(task)} />)}
                                 {mobileTasks.length === 0 && (
                                     <p className="py-12 text-center text-sm text-ink-muted dark:text-slate-400">
-                                        {mineOnly ? 'None of your tasks are here.' : 'No tasks here.'}
+                                        {mineOnly ? 'None of your tasks are here.' : teamOnly ? 'None of your team\'s tasks are here.' : 'No tasks here.'}
                                     </p>
                                 )}
                                 {moreButton(mobileStage, mobileAll.length)}
@@ -407,7 +433,7 @@ export default function TaskBoardPage() {
                 )}
             </div>
 
-            <CreateTaskModal open={isCreateModalOpen} onClose={() => setIsCreateModalOpen(false)} />
+            <CreateTaskModal open={isCreateModalOpen} onClose={() => setIsCreateModalOpen(false)} forSelf={createForSelf} />
             <TaskDetailModal taskId={selectedTaskId} open={!!selectedTaskId} onClose={() => openTask(null)} onOpenTask={openTask} />
             {mover.dialog}
         </div>

@@ -33,6 +33,19 @@ export function canApprove(user: Actor): boolean {
     return user?.role === 'admin' || user?.role === 'lead';
 }
 
+/** Roles that can be someone's manager. */
+export const MANAGER_ROLES: Role[] = ['lead', 'admin', 'executive'];
+
+/**
+ * Sets who someone reports to. Admins: anyone. Leads: staff in their own
+ * company. Mirrors public.set_manager(), which has the final say.
+ */
+export function canSetManager(user: { role: Role; company_id?: string | null } | null | undefined, target: { role: Role; company_id: string | null }): boolean {
+    if (!user) return false;
+    if (user.role === 'admin') return true;
+    return user.role === 'lead' && target.role === 'employee' && !!user.company_id && target.company_id === user.company_id;
+}
+
 /** Has tasks of their own to report on (executives oversee; they don't move tasks). */
 export function canReportWork(user: Actor): boolean {
     return !!user && user.role !== 'executive';

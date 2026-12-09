@@ -7,6 +7,9 @@ export interface User {
     email: string;
     role: 'admin' | 'executive' | 'pa' | 'lead' | 'employee';
     company_id: string | null;
+    /** Who they report to; null when no one is set. */
+    manager_id?: string | null;
+    deactivated_at?: string | null;
 }
 
 export function useUsers(companyId?: string) {

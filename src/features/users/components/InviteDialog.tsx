@@ -11,6 +11,8 @@ export interface InviteDraft {
     email: string;
     role: Role;
     company_id: string;
+    /** Optional: who they will report to. */
+    manager_id: string;
 }
 
 interface Props {
@@ -23,17 +25,21 @@ interface Props {
     /** Locks the company for leads, who only invite into their own. */
     lockedCompanyId?: string | null;
     initial?: Partial<InviteDraft>;
+    /** People who can be picked as their manager. */
+    managers?: { id: string; name: string; role: Role; company_id: string | null }[];
+    /** Leads may set a manager only for staff they invite. */
+    managerForStaffOnly?: boolean;
 }
 
 const field = 'h-11 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink outline-none placeholder:text-ink-muted focus:border-progress focus:ring-2 focus:ring-progress/20 disabled:bg-paper dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:disabled:bg-slate-800';
 const bad = 'border-blocked dark:border-red-400';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function InviteDialog({ open, onClose, onCreated, companies, allowedRoles, lockedCompanyId, initial }: Props) {
-    const ids = { name: useId(), email: useId(), company: useId() };
+export default function InviteDialog({ open, onClose, onCreated, companies, allowedRoles, lockedCompanyId, initial, managers = [], managerForStaffOnly = false }: Props) {
+    const ids = { name: useId(), email: useId(), company: useId(), manager: useId() };
     // One company: no picker, everyone joins it.
     const only = companies.length === 1 ? companies[0].id : null;
-    const blank: InviteDraft = { name: '', email: '', role: 'employee', company_id: lockedCompanyId ?? only ?? '' };
+    const blank: InviteDraft = { name: '', email: '', role: 'employee', company_id: lockedCompanyId ?? only ?? '', manager_id: '' };
     const [draft, setDraft] = useState<InviteDraft>(blank);
     const [errors, setErrors] = useState<Partial<Record<keyof InviteDraft, string>>>({});
     const [saving, setSaving] = useState(false);
@@ -63,7 +69,7 @@ export default function InviteDialog({ open, onClose, onCreated, companies, allo
         if (Object.keys(next).length) return;
         setSaving(true); setSaveError(null);
         try {
-            const r = await createInvite(draft);
+            const r = await createInvite({ ...draft, manager_id: showManager ? draft.manager_id : '' });
             setMade({ link: inviteLink(r.token), expires: r.expires_at, email: null });
             onCreated();
             const email = await emailInvite(r.id);
@@ -76,6 +82,7 @@ export default function InviteDialog({ open, onClose, onCreated, companies, allo
     };
 
     const company = companies.find(c => c.id === draft.company_id)?.name ?? null;
+    const showManager = managers.length > 0 && (!managerForStaffOnly || draft.role === 'employee');
     const copy = async (what: 'link' | 'message') => {
         if (!made) return;
         const text = what === 'link' ? made.link : inviteMessage({ name: draft.name, role: draft.role, company }, made.link, made.expires);
@@ -138,6 +145,30 @@ export default function InviteDialog({ open, onClose, onCreated, companies, allo
                         </select>
                         {errors.company_id && <p id={`${ids.company}-e`} className="text-[12.5px] font-medium text-blocked dark:text-red-300">{errors.company_id}</p>}
                     </div>}
+
+                    {showManager && (() => {
+                        // Same-company managers first; others in the organisation after.
+                        const here = managers.filter(m => m.company_id === draft.company_id);
+                        const elsewhere = managers.filter(m => m.company_id !== draft.company_id);
+                        const label = (m: typeof managers[number]) => `${m.name} · ${ROLES[m.role]?.label ?? m.role}`;
+                        return (
+                            <div className="space-y-1.5">
+                                <label htmlFor={ids.manager} className="block text-sm font-semibold text-ink dark:text-slate-100">
+                                    Reports to <span className="font-normal text-ink-muted dark:text-slate-400">(optional)</span>
+                                </label>
+                                <select id={ids.manager} value={draft.manager_id} onChange={e => set('manager_id', e.target.value)} aria-describedby={`${ids.manager}-h`} className={field}>
+                                    <option value="">No one yet</option>
+                                    {here.length > 0 && elsewhere.length > 0
+                                        ? <>
+                                            <optgroup label="Same company">{here.map(m => <option key={m.id} value={m.id}>{label(m)}</option>)}</optgroup>
+                                            <optgroup label="Elsewhere in the organisation">{elsewhere.map(m => <option key={m.id} value={m.id}>{label(m)}</option>)}</optgroup>
+                                        </>
+                                        : managers.map(m => <option key={m.id} value={m.id}>{label(m)}</option>)}
+                                </select>
+                                <p id={`${ids.manager}-h`} className="text-[12.5px] text-ink-muted dark:text-slate-400">Their stalled work goes to this person first. Leave empty and it goes to the company's leads.</p>
+                            </div>
+                        );
+                    })()}
 
                     {/* Role as described choices: what someone can do matters more than the job title. */}
                     <fieldset className="space-y-2">
