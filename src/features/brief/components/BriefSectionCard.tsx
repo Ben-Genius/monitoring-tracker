@@ -89,8 +89,8 @@ export default function BriefSectionCard({ meta, items, companyName, allCompanie
         <Card
             id={`brief-${meta.key}`}
             aria-labelledby={headingId}
-            // Only the two states that cannot wait get a red edge, and only when they have items.
-            className={cn('scroll-mt-4 overflow-hidden shadow-card dark:shadow-none', meta.severe && items.length > 0 && 'border-t-2 border-t-blocked dark:border-t-red-400')}
+            // No coloured edges: the title and count already say which section cannot wait.
+            className="scroll-mt-4 overflow-hidden shadow-card dark:shadow-none"
         >
             <CardHeader
                 id={headingId}
