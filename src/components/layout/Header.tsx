@@ -6,7 +6,8 @@ import NotificationsBell from '@/features/notifications/components/Notifications
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanies, useOnlyCompany } from '@/features/projects/hooks/useProjects';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
-import { getCompanyTheme, DEFAULT_BRAND_COLOR, cn } from '@/lib/utils';
+import { DEFAULT_BRAND_COLOR, cn } from '@/lib/utils';
+import { CompanyMark } from '@/components/ui/company-mark';
 import { canViewAllCompanies } from '@/lib/permissions';
 import {
     DropdownMenu,
@@ -42,7 +43,9 @@ export default function Header({ onMenuClick }: HeaderProps) {
 
     const canSwitch = canViewAllCompanies(user) && companies.length > 1;
     const current = selectedCompanyId === 'all' ? null : companies.find(c => c.id === selectedCompanyId);
-    const dot = current ? getCompanyTheme(current.name).primary : DEFAULT_BRAND_COLOR;
+    const mark = current
+        ? <CompanyMark name={current.name} logoPath={current.logo_path} size="xs" />
+        : <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: DEFAULT_BRAND_COLOR }} aria-hidden />;
 
     const search = (e: React.FormEvent) => {
         e.preventDefault();
@@ -63,7 +66,7 @@ export default function Header({ onMenuClick }: HeaderProps) {
                             type="button"
                             className="flex items-center gap-2 rounded-lg border border-line bg-surface hover:bg-paper dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 px-2.5 sm:px-3 py-1.5 text-[14px] font-semibold text-ink shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                         >
-                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: dot }} aria-hidden />
+                            {mark}
                             <span className="truncate max-w-[9rem] sm:max-w-[14rem]">
                                 {current ? current.name : 'All companies'}
                             </span>
@@ -91,7 +94,6 @@ export default function Header({ onMenuClick }: HeaderProps) {
                             )}
                         </DropdownMenuItem>
                         {companies.map(c => {
-                            const cColor = getCompanyTheme(c.name).primary;
                             const isSelected = selectedCompanyId === c.id;
                             return (
                                 <DropdownMenuItem
@@ -103,7 +105,7 @@ export default function Header({ onMenuClick }: HeaderProps) {
                                     )}
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0">
-                                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: cColor }} />
+                                        <CompanyMark name={c.name} logoPath={c.logo_path} size="xs" />
                                         <span className="truncate">{c.name}</span>
                                     </div>
                                     {isSelected && (
@@ -116,7 +118,7 @@ export default function Header({ onMenuClick }: HeaderProps) {
                 </DropdownMenu>
             ) : (
                 <div className="flex items-center gap-2 pl-1 pr-1">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: dot }} aria-hidden />
+                    {mark}
                     <span className="truncate text-[14px] font-semibold text-ink dark:text-slate-100">{current?.name ?? ''}</span>
                 </div>
             )}
