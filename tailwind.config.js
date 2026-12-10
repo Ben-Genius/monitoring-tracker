@@ -85,7 +85,8 @@ export default {
         macwest: "#8B0000",
         cypress: "#006837",
         northbrook: "#1E3A8A",
-        brand: "#F58220",
+        // Follows the selected company's brand colour (useCompanyBrandColour). Default Commit orange.
+        brand: { DEFAULT: "rgb(var(--brand) / <alpha-value>)", foreground: "rgb(var(--brand-foreground) / <alpha-value>)" },
         tracker: "#F58220",
         blend: "#F58220",
         talking: "#94a3b8",

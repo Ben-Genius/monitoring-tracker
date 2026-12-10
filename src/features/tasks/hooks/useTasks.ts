@@ -1,6 +1,5 @@
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabaseLog } from '@/features/audit/utils/log';
 import type { Evidence } from './useEvidence';
 import { track } from '@/lib/analytics';
 
@@ -243,13 +242,6 @@ export function useCreateTask() {
                 if (assignError) console.error('Failed to assign users:', assignError);
             }
 
-            supabaseLog({
-                entity_type: 'task',
-                entity_id: task.id,
-                action: 'created',
-                summary: `Task "${task.title}" created`,
-            });
-
             return task;
         },
         onSuccess: () => {
@@ -270,12 +262,6 @@ export function useUpdateTask(id: string) {
                 updateData.assignee_id = assignee_ids[0] || null;
             }
 
-            const { data: existing } = await supabase
-                .from('tasks')
-                .select('title, stage, priority')
-                .eq('id', id)
-                .single();
-
             const { data, error } = await supabase
                 .from('tasks')
                 .update(updateData)
@@ -294,18 +280,6 @@ export function useUpdateTask(id: string) {
                         .insert(assignee_ids.map(user_id => ({ task_id: id, user_id })));
                     if (assignError) console.error('Failed to update assignees:', assignError);
                 }
-            }
-
-            if (input.stage && existing && existing.stage !== input.stage) {
-                supabaseLog({
-                    entity_type: 'task',
-                    entity_id: id,
-                    action: 'stage_changed',
-                    field: 'stage',
-                    old_value: existing.stage,
-                    new_value: input.stage,
-                    summary: `Task "${existing.title || data.title}" moved from ${existing.stage.replace('_', ' ')} to ${input.stage.replace('_', ' ')}`,
-                });
             }
 
             return data;
@@ -336,13 +310,6 @@ export function useAcknowledgeTask() {
 
             if (data && data.length > 0) {
                 track('task_accepted');
-                supabaseLog({
-                    entity_type: 'task',
-                    entity_id: id,
-                    action: 'updated',
-                    field: 'acknowledged_at',
-                    summary: `Task "${data[0].title}" was accepted by its owner`,
-                });
             }
             return data;
         },
@@ -399,17 +366,6 @@ export function useMoveTask() {
             const { error } = await supabase.from('tasks').update(patch).eq('id', input.task.id);
             if (error) throw error;
 
-            if (input.task.stage !== input.stage) {
-                supabaseLog({
-                    entity_type: 'task',
-                    entity_id: input.task.id,
-                    action: 'stage_changed',
-                    field: 'stage',
-                    old_value: input.task.stage,
-                    new_value: input.stage,
-                    summary: `Task "${input.task.title}" moved from ${input.task.stage.replace('_', ' ')} to ${input.stage.replace('_', ' ')}`,
-                });
-            }
         },
         onMutate: async (input) => {
             await queryClient.cancelQueries({ queryKey: ['tasks'] });
@@ -437,12 +393,6 @@ export function useUpdateTaskStage() {
 
     return useMutation({
         mutationFn: async ({ id, stage }: { id: string; stage: Task['stage'] }) => {
-            const { data: existing } = await supabase
-                .from('tasks')
-                .select('title, stage')
-                .eq('id', id)
-                .single();
-
             const { data, error } = await supabase
                 .from('tasks')
                 .update({ stage })
@@ -451,18 +401,6 @@ export function useUpdateTaskStage() {
                 .single();
 
             if (error) throw error;
-
-            if (existing && existing.stage !== stage) {
-                supabaseLog({
-                    entity_type: 'task',
-                    entity_id: id,
-                    action: 'stage_changed',
-                    field: 'stage',
-                    old_value: existing.stage,
-                    new_value: stage,
-                    summary: `Task "${existing.title || data.title}" moved from ${existing.stage.replace('_', ' ')} to ${stage.replace('_', ' ')}`,
-                });
-            }
 
             return data;
         },
@@ -653,15 +591,6 @@ export function useRescheduleTask() {
             if (error) throw error;
             // RLS turns a forbidden update into "no rows", not an error.
             if (!data?.length) throw new Error('You can’t change the deadline on this task.');
-            supabaseLog({
-                entity_type: 'task',
-                entity_id: task.id,
-                action: 'updated',
-                field: 'due_date',
-                old_value: task.due_date ?? undefined,
-                new_value: due_date,
-                summary: `Task "${task.title}" deadline moved to ${due_date}`,
-            });
         },
         onMutate: async ({ task, due_date }) => {
             await queryClient.cancelQueries({ queryKey: ['tasks'] });

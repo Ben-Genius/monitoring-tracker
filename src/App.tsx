@@ -30,6 +30,7 @@ const BriefPage = lazy(routeChunks['/brief']);
 const SettingsPage = lazy(routeChunks['/settings']);
 const UserManagementPage = lazy(routeChunks['/users']);
 const ApprovalsPage = lazy(routeChunks['/approvals']);
+const AuditPage = lazy(routeChunks['/audit']);
 
 // Layout
 import DashboardLayout from './components/layout/DashboardLayout';
@@ -125,6 +126,7 @@ function App() {
                                 <Route path="/settings" element={<SettingsPage />} />
                                 <Route path="/approvals" element={<ApprovalsPage />} />
                                 <Route path="/users" element={<UserManagementPage />} />
+                                <Route path="/audit" element={<AuditPage />} />
                             </Route>
 
                             {/* Catch all */}

@@ -16,6 +16,7 @@ export const routeChunks = {
     '/analytics': () => import('@/features/analytics/pages/AnalyticsPage'),
     '/brief': () => import('@/features/brief/pages/BriefPage'),
     '/settings': () => import('@/features/settings/pages/SettingsPage'),
+    '/audit': () => import('@/features/audit/pages/AuditPage'),
     '/users': () => import('@/features/users/pages/UserManagementPage'),
     '/approvals': () => import('@/features/approvals/pages/ApprovalsPage'),
 } satisfies Record<string, () => Promise<PageModule>>;

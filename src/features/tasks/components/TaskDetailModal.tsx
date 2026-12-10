@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import { X, Calendar, Flag, User, Plus, Trash2, Send, ChevronRight, AlertTriangle, UserCheck, Clock, Check, MessageSquare, ListChecks, FileText, Pencil, ChevronDown, Link2, Paperclip, Repeat } from 'lucide-react';
+import { History, X, Calendar, Flag, User, Plus, Trash2, Send, ChevronRight, AlertTriangle, UserCheck, Clock, Check, MessageSquare, ListChecks, FileText, Pencil, ChevronDown, Link2, Paperclip, Repeat } from 'lucide-react';
+import { AuditFeed } from '@/features/audit/components/AuditFeed';
 import { toast } from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import {
@@ -432,6 +433,9 @@ export default function TaskDetailModal({ taskId, open, onClose, onOpenTask }: T
                                     </form>
                                 )}
                             </section>
+
+                            {/* 5. Change log: every recorded change, from the audit trail. */}
+                            <TaskChangeLog taskId={task.id} />
                         </div>
 
                         {/* ── Side details ─────────────────────────────── */}
@@ -526,7 +530,7 @@ function FeedEntry({ c, meId }: { c: TaskComment; meId?: string }) {
 
     if (c.kind === 'nudge') {
         return (
-            <li className="rounded-[10px] border-l-[3px] border-ink bg-paper px-3.5 py-3">
+            <li className="rounded-[10px] border border-line bg-paper px-3.5 py-3 dark:border-slate-800">
                 <p className="text-[13px] font-semibold text-ink">Note from {who} <span className="font-normal text-ink-faint">{when}</span></p>
                 <p className="mt-1 whitespace-pre-wrap text-[15px] leading-relaxed text-ink">{renderMentions(c.comment, meId)}</p>
             </li>
@@ -578,5 +582,22 @@ function FeedEntry({ c, meId }: { c: TaskComment; meId?: string }) {
                 <p className="mt-0.5 whitespace-pre-wrap text-sm text-ink">{renderMentions(c.comment, meId)}</p>
             </div>
         </li>
+    );
+}
+
+/** The task's full change log, loaded only when opened. */
+function TaskChangeLog({ taskId }: { taskId: string }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <section className="space-y-3 border-t border-line pt-5 dark:border-slate-800">
+            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+                className="flex w-full items-center gap-2 text-left text-sm font-semibold text-ink dark:text-slate-200">
+                <History className="h-4 w-4 text-ink-faint" aria-hidden />
+                Change log
+                <span className="font-normal text-ink-muted dark:text-slate-400">Every change, who made it and what it was before</span>
+                <ChevronDown className={cn('ml-auto h-4 w-4 text-ink-faint transition-transform', open && 'rotate-180')} aria-hidden />
+            </button>
+            {open && <AuditFeed entityType="task" entityId={taskId} emptyText="Changes to this task are recorded here automatically." />}
+        </section>
     );
 }

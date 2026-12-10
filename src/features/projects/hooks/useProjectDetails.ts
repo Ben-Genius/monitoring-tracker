@@ -110,3 +110,33 @@ export function useCreateProjectAttachment() {
         },
     });
 }
+
+/**
+ * Deletes a project file: the stored file first, then its entry in the list,
+ * so the list never points at a missing file. Allowed for the uploader and for
+ * admins and leads (supabase/migrations/20261210160000_delete_project_files.sql).
+ */
+export function useDeleteProjectAttachment() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: async (asset: Pick<ProjectAttachment, 'id' | 'project_id' | 'url' | 'file_name'>) => {
+            if (asset.url?.startsWith('storage://project-files/')) {
+                const path = asset.url.slice('storage://project-files/'.length);
+                const { data, error } = await supabase.storage.from('project-files').remove([path]);
+                if (error) throw new Error(`Couldn’t delete ${asset.file_name}: ${error.message}`);
+                // An empty result means the file wasn't removed: not allowed, or already gone.
+                if (!data?.length) {
+                    const { data: still } = await supabase.storage.from('project-files').list(path.split('/')[0], { search: path.split('/').slice(1).join('/') });
+                    if (still?.length) throw new Error(`You can’t delete ${asset.file_name}. Only the person who uploaded it, an admin or a lead can.`);
+                }
+            }
+            const { data, error } = await supabase.from('project_attachments').delete().eq('id', asset.id).select('id');
+            if (error) throw new Error(`Couldn’t delete ${asset.file_name}: ${error.message}`);
+            if (!data?.length) throw new Error(`You can’t delete ${asset.file_name}. Only the person who uploaded it, an admin or a lead can.`);
+        },
+        onSuccess: (_, asset) => {
+            queryClient.invalidateQueries({ queryKey: ['project_attachments', asset.project_id] });
+        },
+    });
+}

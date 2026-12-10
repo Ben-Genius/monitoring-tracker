@@ -7,8 +7,10 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { canReadBrief, canReportWork } from '@/lib/permissions';
 import { prefetchWhenIdle } from '@/lib/routeChunks';
 import { useLiveUpdates } from '@/features/realtime/useLiveUpdates';
+import { useCompanyBrandColour } from '@/hooks/useCompanyBrandColour';
 
 export default function DashboardLayout() {
+    useCompanyBrandColour();
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const { user } = useAuth();
     // Other people's changes show up without refreshing.

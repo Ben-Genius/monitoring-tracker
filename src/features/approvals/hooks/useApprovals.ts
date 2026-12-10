@@ -170,12 +170,39 @@ export function useProcessApproval() {
                 }
             }
 
+            // A finished task: tell the owner on the task itself, and if it was
+            // sent back, reopen it so it shows as work in progress again.
+            if (approval.entity_type === 'task' && approval.entity_id) {
+                const { data: { user } } = await supabase.auth.getUser();
+                const note = comments?.trim();
+                if (status === 'rejected') {
+                    const { error: reopenError } = await supabase
+                        .from('tasks')
+                        .update({ stage: 'in_progress', completed_at: null })
+                        .eq('id', approval.entity_id);
+                    if (reopenError) throw new Error(`The decision was saved, but the task couldn’t be reopened: ${reopenError.message}`);
+                }
+                if (user) {
+                    await supabase.from('task_comments').insert({
+                        task_id: approval.entity_id,
+                        user_id: user.id,
+                        kind: 'comment',
+                        comment: status === 'approved'
+                            ? `Approved.${note ? ` ${note}` : ''}`
+                            : `Sent back for more work: ${note || 'see the lead for details.'}`,
+                        evidence: [],
+                    });
+                }
+            }
+
             return data as Approval;
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['approvals'] });
             queryClient.invalidateQueries({ queryKey: ['projects'] });
             queryClient.invalidateQueries({ queryKey: ['project'] });
+            queryClient.invalidateQueries({ queryKey: ['tasks'] });
+            queryClient.invalidateQueries({ queryKey: ['completion-review'] });
         },
     });
 }

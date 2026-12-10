@@ -114,12 +114,7 @@ export default function SettingsPage() {
                             </h1>
                             <Badge
                                 variant="outline"
-                                className="text-xs font-semibold px-2.5 py-0.5 border"
-                                style={{
-                                    color: DEFAULT_BRAND_COLOR,
-                                    borderColor: `${DEFAULT_BRAND_COLOR}40`,
-                                    backgroundColor: `${DEFAULT_BRAND_COLOR}10`
-                                }}
+                                className="text-xs font-semibold px-2.5 py-0.5 border border-brand/25 bg-brand/[0.06] text-brand"
                             >
                                 {roleLabel(user?.role)}
                             </Badge>
@@ -208,8 +203,7 @@ export default function SettingsPage() {
                             {/* Profile Header Ribbon */}
                             <div className="flex items-center gap-4 p-4 rounded-xl border border-line bg-paper/60 dark:border-slate-800 dark:bg-slate-800/40">
                                 <div
-                                    className="h-14 w-14 rounded-full flex items-center justify-center font-bold text-base text-white shadow-sm shrink-0"
-                                    style={{ backgroundColor: DEFAULT_BRAND_COLOR }}
+                                    className="h-14 w-14 rounded-full flex items-center justify-center font-bold text-base bg-brand text-brand-foreground shadow-sm shrink-0"
                                     aria-hidden
                                 >
                                     {getInitials(user?.name || user?.email || 'U')}
@@ -305,8 +299,7 @@ export default function SettingsPage() {
                                     <Button
                                         type="submit"
                                         disabled={!isDirty || saving || !name.trim()}
-                                        className="h-9 px-4 rounded-[8px] text-xs font-semibold text-white shadow-sm disabled:opacity-40"
-                                        style={{ backgroundColor: DEFAULT_BRAND_COLOR }}
+                                        className="h-9 px-4 rounded-[8px] text-xs font-semibold bg-brand text-brand-foreground hover:bg-brand/90 shadow-sm disabled:opacity-40"
                                     >
                                         {saving ? (
                                             <>
