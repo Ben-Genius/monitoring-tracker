@@ -23,6 +23,11 @@ export function canCoordinate(user: Actor): boolean {
     return user?.role === 'admin' || user?.role === 'pa';
 }
 
+/** Reads the organisation's audit trail (matches private.has_global_access() in the database). */
+export function canReadAudit(user: Actor): boolean {
+    return canViewAllCompanies(user);
+}
+
 /** Manages users, companies and system settings. */
 export function canAdminister(user: Actor): boolean {
     return user?.role === 'admin';

@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, Copy, Mail, MessageSquareText, Search, UserPlus, Users } from 'lucide-react';
+import { Check, ChevronDown, Copy, Loader2, Mail, MessageSquareText, RotateCw, Search, UserPlus, Users } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { useQueryClient } from '@tanstack/react-query';
 import { cn, getCompanyTheme } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
@@ -7,7 +9,7 @@ import { MANAGER_ROLES, canAdminister, canSetManager, canViewAllCompanies, type 
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardHeader } from '@/features/dashboard/components/primitives';
 import { tx } from '@/features/dashboard/components/tokens';
-import { usePeople, inviteLink, type Access, type Invite, type Person } from '../hooks/usePeople';
+import { usePeople, inviteLink, resendInvite, type Access, type Invite, type Person } from '../hooks/usePeople';
 import { ACCESS, ROLES, ROLE_ORDER, ago, expiry, initials, inviteMessage } from '../utils/people';
 import AccessPanel from '../components/AccessPanel';
 import WorkloadPanel from '../components/WorkloadPanel';
@@ -271,6 +273,22 @@ function PersonRow({ p, managerName, isSelf, showCompany, maxOpen, onOpen, onInv
 
 function InvitesCard({ invites }: { invites: Invite[] }) {
     const [copied, setCopied] = useState<string | null>(null);
+    const [sending, setSending] = useState<string | null>(null);
+    const qc = useQueryClient();
+    const resend = async (inv: Invite) => {
+        setSending(inv.id);
+        try {
+            const r = await resendInvite(inv.id);
+            const who = inv.name?.split(' ')[0] || inv.email;
+            if (r.emailed) toast.success(`Invite resent to ${inv.email}.${r.newLink ? ' The old link no longer works.' : ''}`);
+            else toast(`${r.newLink ? 'A new link is ready' : 'The invite is valid for another 7 days'}, but the email didn’t go out (${r.reason}). Copy the link and send it to ${who} yourself.`, { icon: '✉️', duration: 7000 });
+            await qc.invalidateQueries({ queryKey: ['people'] });
+        } catch (e) {
+            toast.error((e as Error).message);
+        } finally {
+            setSending(null);
+        }
+    };
     const copy = async (inv: Invite, what: 'link' | 'message') => {
         const link = inviteLink(inv.token);
         const text = what === 'link' ? link : inviteMessage({ name: inv.name, role: inv.role, company: inv.company_name }, link, inv.expires_at);
@@ -291,9 +309,19 @@ function InvitesCard({ invites }: { invites: Invite[] }) {
                                 </p>
                             </div>
                             <p className={cn('text-[12.5px]', exp?.expired ? 'font-semibold text-blocked dark:text-red-300' : tx.muted)}>
-                                Sent {ago(inv.created_at).toLowerCase()}{inv.invited_by_name ? ` by ${inv.invited_by_name}` : ''}{exp ? ` · ${exp.text}` : ''}
+                                {(inv.send_count ?? 1) > 1 && inv.last_sent_at
+                                    ? `Resent ${ago(inv.last_sent_at).toLowerCase()}`
+                                    : `Sent ${ago(inv.created_at).toLowerCase()}${inv.invited_by_name ? ` by ${inv.invited_by_name}` : ''}`}
+                                {exp ? ` · ${exp.text}` : ''}
                             </p>
                             <div className="flex gap-2">
+                                <button type="button" onClick={() => resend(inv)} disabled={sending === inv.id}
+                                    className={cn('inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-semibold disabled:opacity-60',
+                                        exp?.expired ? 'border-ink bg-ink text-white hover:bg-ink/90 dark:border-white dark:bg-white dark:text-ink' : 'border-line text-ink hover:border-ink/30 dark:border-slate-700 dark:text-slate-100')}
+                                    aria-label={`Resend invite to ${inv.name || inv.email}`}>
+                                    {sending === inv.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RotateCw className="h-3.5 w-3.5" aria-hidden />}
+                                    {sending === inv.id ? 'Sending…' : 'Resend'}
+                                </button>
                                 <button type="button" onClick={() => copy(inv, 'link')} className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-line px-2.5 text-[12px] font-semibold text-ink hover:border-ink/30 dark:border-slate-700 dark:text-slate-100" aria-label={`Copy invite link for ${inv.name || inv.email}`}>
                                     {copied === inv.id + 'link' ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />} {copied === inv.id + 'link' ? 'Copied' : 'Link'}
                                 </button>

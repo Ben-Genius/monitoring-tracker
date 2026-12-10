@@ -7,7 +7,6 @@ import { cn, isImeComposing } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useUsers } from '@/features/users/hooks/useUsers';
 import { supabase } from '@/lib/supabase';
-import { supabaseLog } from '@/features/audit/utils/log';
 import { movePatch, type MoveTaskInput, type Task } from '../hooks/useTasks';
 import { uploadEvidence, normaliseLink, EVIDENCE_ACCEPT, MAX_EVIDENCE_BYTES, type Evidence } from '../hooks/useEvidence';
 import { STAGES, stageDef, type StageDef } from '../utils/stages';
@@ -146,13 +145,6 @@ function StatusUpdateSheet({ task, initialTarget, initialProgress, onClose }: { 
             const { error: tErr } = await supabase.from('tasks').update(patch).eq('id', task.id);
             if (tErr) throw tErr;
 
-            if (!sameStage) {
-                supabaseLog({
-                    entity_type: 'task', entity_id: task.id, action: 'stage_changed', field: 'stage',
-                    old_value: task.stage, new_value: target,
-                    summary: `Task "${task.title}" moved from ${from.label} to ${to.label}`,
-                });
-            }
             qc.setQueriesData<Task[]>({ queryKey: ['tasks'] }, old => old?.map(t => (t.id === task.id ? ({ ...t, ...patch } as Task) : t)));
             ['tasks', 'task', 'comments', 'brief', 'notifications'].forEach(k => qc.invalidateQueries({ queryKey: [k] }));
 

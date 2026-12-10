@@ -34,7 +34,9 @@ import {
 } from '@/lib/utils';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
 import { useCompanies } from '@/features/projects/hooks/useProjects';
-import { canAdminister } from '@/lib/permissions';
+import { canApprove } from '@/lib/permissions';
+import CompletionReview from '../components/CompletionReview';
+import TaskDetailModal from '@/features/tasks/components/TaskDetailModal';
 
 type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
 
@@ -50,7 +52,9 @@ export default function ApprovalsPage() {
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
-    const canDecide = canAdminister(user);
+    // Admins and leads sign off work (canApprove); executives and PAs only watch.
+    const canDecide = canApprove(user);
+    const [openTask, setOpenTask] = useState<string | null>(null);
 
     const currentCompanyName = useMemo(() => {
         if (selectedCompanyId === 'all') return 'Global View';
@@ -109,7 +113,7 @@ export default function ApprovalsPage() {
                 status,
                 comments: notes
             });
-            toast.success(status === 'approved' ? 'Request approved successfully!' : 'Request declined.');
+            toast.success(status === 'approved' ? 'Approved. The owner can see your note on the task.' : 'Sent back. The task is open again and the owner can see why.');
             setSelectedApproval(null);
             setAdminNotes('');
         } catch (error) {
@@ -182,7 +186,7 @@ export default function ApprovalsPage() {
             <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F58220]/10 text-[#F58220] border border-[#F58220]/20">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand/10 text-brand border border-brand/20">
                             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
                         </div>
                         <div>
@@ -339,7 +343,7 @@ export default function ApprovalsPage() {
                                 className={cn(
                                     'rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums',
                                     statusFilter === tab.id
-                                        ? 'bg-[#F58220]/15 text-[#F58220]'
+                                        ? 'bg-brand/15 text-brand'
                                         : 'bg-muted text-ink-faint dark:bg-slate-700/60'
                                 )}
                             >
@@ -357,7 +361,7 @@ export default function ApprovalsPage() {
                         placeholder="Search by project or requester..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-line bg-surface pl-9 pr-8 text-xs text-ink outline-none transition-colors focus:border-[#F58220] focus:ring-2 focus:ring-[#F58220]/20 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        className="h-10 w-full rounded-xl border border-line bg-surface pl-9 pr-8 text-xs text-ink outline-none transition-colors focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                     />
                     {searchQuery && (
                         <button
@@ -375,7 +379,7 @@ export default function ApprovalsPage() {
             {/* Empty State when no filtered results */}
             {filteredApprovals.length === 0 && (
                 <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-line bg-paper/50 py-20 text-center dark:border-slate-800 dark:bg-slate-900/40">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F58220]/10 text-[#F58220]">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand/10 text-brand">
                         <CheckCircle2 className="h-7 w-7" />
                     </div>
                     <h3 className={cn('mt-4 text-lg font-bold tracking-tight', tx.ink)}>
@@ -427,7 +431,7 @@ export default function ApprovalsPage() {
                             return (
                                 <Card
                                     key={approval.id}
-                                    className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 border-l-4 border-l-amber-500 shadow-sm transition-all hover:shadow-md"
+                                    className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md"
                                 >
                                     <CardContent className="p-6 space-y-5">
                                         {/* Card Header */}
@@ -501,38 +505,53 @@ export default function ApprovalsPage() {
                                             </div>
                                         </div>
 
-                                        {/* Request Details Content */}
-                                        <div className="space-y-1.5">
-                                            <div className="flex items-center gap-1.5">
-                                                <MessageSquare className="h-3.5 w-3.5 text-ink-muted dark:text-slate-400" />
-                                                <span className={cn('text-[11px] font-bold uppercase tracking-wider', tx.faint)}>
-                                                    Submission Details & Justification
-                                                </span>
+                                        {/* What's being approved */}
+                                        {approval.entity_type === 'task' && approval.entity_id ? (
+                                            <>
+                                                <CompletionReview taskId={approval.entity_id} onOpenTask={setOpenTask} />
+                                                {approval.content && (
+                                                    <p className={cn('text-[13px]', tx.faint)}>
+                                                        <span className="font-semibold">Request note:</span> {approval.content}
+                                                    </p>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <div className="space-y-1.5">
+                                                <div className="flex items-center gap-1.5">
+                                                    <MessageSquare className="h-3.5 w-3.5 text-ink-muted dark:text-slate-400" />
+                                                    <span className={cn('text-[13px] font-semibold', tx.ink)}>What they’re asking for</span>
+                                                </div>
+                                                <div className="rounded-xl border border-line bg-paper/40 p-4 text-sm leading-relaxed text-ink dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-200">
+                                                    {approval.content || approval.comments || 'No extra notes provided by requester.'}
+                                                </div>
                                             </div>
-                                            <div className="rounded-xl border border-line bg-paper/40 p-4 text-sm leading-relaxed text-ink dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-200">
-                                                {approval.content || approval.comments || 'No extra notes provided by requester.'}
-                                            </div>
-                                        </div>
+                                        )}
 
                                         {/* Admin Decision Form / Button Bar */}
                                         {canDecide && (
                                             <div className="pt-2 border-t border-line dark:border-slate-800">
                                                 {isSelected ? (
-                                                    <div className="space-y-3 rounded-xl border border-amber-300/60 bg-amber-50/40 p-4 dark:border-amber-800/50 dark:bg-amber-950/20 animate-fade-in">
+                                                    <div className="space-y-3 rounded-xl border border-line bg-paper/60 p-4 dark:border-slate-800 dark:bg-slate-800/30 animate-fade-in">
                                                         <div>
                                                             <label
                                                                 htmlFor={`admin-notes-${approval.id}`}
-                                                                className={cn('block text-xs font-bold uppercase tracking-wider mb-1.5', tx.ink)}
+                                                                className={cn('block text-sm font-semibold mb-1', tx.ink)}
                                                             >
-                                                                Decision Comments & Governance Notes
+                                                                Your decision
+                                                            </label>
+                                                            <p className={cn('mb-2 text-[13px]', tx.faint)}>
+                                                                Add a note for {approval.requester?.name?.split(' ')[0] ?? 'them'}. It’s required if you send the work back, and they’ll see it on the task.
+                                                            </p>
+                                                            <label htmlFor={`admin-notes-${approval.id}`} className="sr-only">
+                                                                Note
                                                             </label>
                                                             <textarea
                                                                 id={`admin-notes-${approval.id}`}
                                                                 rows={3}
-                                                                placeholder="Add audit justification, context or conditions for this decision..."
+                                                                placeholder="e.g. Approved. Or: The delivery note isn’t signed. Please attach the signed copy."
                                                                 value={adminNotes}
                                                                 onChange={(e) => setAdminNotes(e.target.value)}
-                                                                className="w-full rounded-lg border border-line bg-surface p-3 text-xs text-ink outline-none transition-all placeholder:text-ink-faint focus:border-[#F58220] focus:ring-2 focus:ring-[#F58220]/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                                                                className="w-full rounded-lg border border-line bg-surface p-3 text-sm text-ink outline-none transition-all placeholder:text-ink-faint focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                                                             />
                                                         </div>
 
@@ -556,7 +575,10 @@ export default function ApprovalsPage() {
                                                                 variant="destructive"
                                                                 size="sm"
                                                                 disabled={processApproval.isPending}
-                                                                onClick={() => handleAction(approval.id, 'rejected')}
+                                                                onClick={() => {
+                                                                    if (!adminNotes.trim()) { toast.error('Add a note saying what needs to change before sending it back.'); return; }
+                                                                    handleAction(approval.id, 'rejected');
+                                                                }}
                                                                 className="text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white"
                                                             >
                                                                 {processApproval.isPending ? (
@@ -564,7 +586,7 @@ export default function ApprovalsPage() {
                                                                 ) : (
                                                                     <XCircle className="mr-1.5 h-3.5 w-3.5" />
                                                                 )}
-                                                                Decline Request
+                                                                {approval.entity_type === 'task' ? 'Send back' : 'Decline'}
                                                             </Button>
 
                                                             <Button
@@ -572,22 +594,21 @@ export default function ApprovalsPage() {
                                                                 size="sm"
                                                                 disabled={processApproval.isPending}
                                                                 onClick={() => handleAction(approval.id, 'approved')}
-                                                                className="text-xs font-semibold text-white shadow-sm"
-                                                                style={{ backgroundColor: DEFAULT_BRAND_COLOR }}
+                                                                className="text-xs font-semibold shadow-sm bg-brand text-brand-foreground hover:bg-brand/90"
                                                             >
                                                                 {processApproval.isPending ? (
                                                                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                                                                 ) : (
                                                                     <Check className="mr-1.5 h-3.5 w-3.5" />
                                                                 )}
-                                                                Authorize & Approve
+                                                                Approve
                                                             </Button>
                                                         </div>
                                                     </div>
                                                 ) : (
                                                     <div className="flex items-center justify-between">
                                                         <span className={cn('text-xs', tx.faint)}>
-                                                            Review details and register decision into audit history
+                                                            Check the proof, then approve or send it back.
                                                         </span>
                                                         <Button
                                                             type="button"
@@ -595,10 +616,9 @@ export default function ApprovalsPage() {
                                                                 setSelectedApproval(approval.id);
                                                                 setAdminNotes('');
                                                             }}
-                                                            className="text-xs font-semibold gap-1.5 text-white"
-                                                            style={{ backgroundColor: DEFAULT_BRAND_COLOR }}
+                                                            className="text-xs font-semibold gap-1.5 bg-brand text-brand-foreground hover:bg-brand/90"
                                                         >
-                                                            Review Request
+                                                            Decide
                                                             <ChevronRight className="h-3.5 w-3.5" />
                                                         </Button>
                                                     </div>
@@ -635,10 +655,7 @@ export default function ApprovalsPage() {
                             return (
                                 <Card
                                     key={approval.id}
-                                    className={cn(
-                                        'border-line bg-surface dark:border-slate-800 dark:bg-slate-900 border-l-4 shadow-sm transition-all hover:shadow-md',
-                                        isApproved ? 'border-l-emerald-500' : 'border-l-rose-500'
-                                    )}
+                                    className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md"
                                 >
                                     <CardContent className="p-4 sm:p-5">
                                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -708,6 +725,7 @@ export default function ApprovalsPage() {
                     </div>
                 </section>
             )}
+            <TaskDetailModal taskId={openTask} open={!!openTask} onClose={() => setOpenTask(null)} onOpenTask={setOpenTask} />
         </div>
     );
 }

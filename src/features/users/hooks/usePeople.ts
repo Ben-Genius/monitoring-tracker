@@ -24,6 +24,9 @@ export interface Invite {
     created_at: string;
     expires_at: string | null;
     invited_by_name: string | null;
+    /** When it was last emailed or resent (renew_invite). */
+    last_sent_at?: string | null;
+    send_count?: number;
 }
 
 export interface Person {
@@ -77,7 +80,7 @@ export function usePeople({ companyId, enabled = true }: Options) {
             const peopleQueries = (withManager: boolean) => {
                 const m = withManager ? ' manager_id,' : '';
                 let usersQ = supabase.from('users').select(`id, name, email, role, company_id,${m} created_at, company:companies(name)`).order('name');
-                let invitesQ = supabase.from('pending_invites').select(`id, name, email, role, token, company_id,${m} created_at, expires_at, invited_by, company:companies(name)`).eq('used', false).order('created_at', { ascending: false });
+                let invitesQ = supabase.from('pending_invites').select(`id, name, email, role, token, company_id,${m} created_at, expires_at, last_sent_at, send_count, invited_by, company:companies(name)`).eq('used', false).order('created_at', { ascending: false });
                 if (companyId) {
                     usersQ = usersQ.eq('company_id', companyId);
                     invitesQ = invitesQ.eq('company_id', companyId);
@@ -259,6 +262,22 @@ export async function emailInvite(inviteId: string): Promise<{ ok: true } | { ok
     } catch {
         return { ok: false, reason: 'The email could not be sent.' };
     }
+}
+
+/**
+ * Resends an invite: renew_invite() makes it valid for another 7 days (a new
+ * link if the old one had expired), then the server emails it. If email isn't
+ * set up, the renewed link can still be copied and shared by hand.
+ */
+export async function resendInvite(inviteId: string): Promise<{ emailed: boolean; newLink: boolean; reason?: string }> {
+    const { data, error } = await supabase.rpc('renew_invite', { p_invite: inviteId });
+    if (error) {
+        const msg = error.message ?? '';
+        throw new Error(error.code === 'P0001' ? msg : /fetch|network|failed to/i.test(msg) ? 'Commit could not reach the server. Try again.' : 'The invite couldn’t be renewed. Try again.');
+    }
+    const row = (data as { renewed_link: boolean }[] | null)?.[0];
+    const sent = await emailInvite(inviteId);
+    return { emailed: sent.ok, newLink: !!row?.renewed_link, reason: sent.ok ? undefined : sent.reason };
 }
 
 export const inviteLink = (token: string) => `${window.location.origin}/signup?token=${token}`;

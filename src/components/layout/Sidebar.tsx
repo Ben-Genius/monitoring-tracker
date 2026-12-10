@@ -1,13 +1,13 @@
 import { useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, CheckSquare, FolderKanban, BarChart3, Settings, Users, LogOut, X, Sunrise, BadgeCheck, ListChecks, Users2 } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, FolderKanban, BarChart3, Settings, Users, LogOut, X, Sunrise, BadgeCheck, ListChecks, Users2, ScrollText } from 'lucide-react';
 import InstallAppButton from './InstallAppButton';
 import { cn, getCompanyTheme, DEFAULT_BRAND_COLOR } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
 import { useCompanies } from '@/features/projects/hooks/useProjects';
 import ThemeToggle from '@/components/ThemeToggle';
-import { canReadBrief, canApprove, canAdminister, canReportWork, canSeeWorkload } from '@/lib/permissions';
+import { canReadBrief, canApprove, canAdminister, canReportWork, canSeeWorkload, canReadAudit } from '@/lib/permissions';
 import { roleLabel } from '@/lib/roles';
 import { prefetchRoute } from '@/lib/routeChunks';
 
@@ -23,6 +23,7 @@ const NAV = [
     { name: 'Analytics', href: '/analytics', icon: BarChart3 },
     { name: 'Approvals', href: '/approvals', icon: BadgeCheck, show: canApprove },
     { name: 'People', href: '/users', icon: Users, show: canAdminister },
+    { name: 'Audit trail', href: '/audit', icon: ScrollText, show: canReadAudit },
     { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
