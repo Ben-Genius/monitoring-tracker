@@ -108,7 +108,10 @@ DECLARE
   v_new     JSONB := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END;
   v_row     JSONB := coalesce(v_new, v_old);
   v_id      UUID;
-  v_actor   UUID := auth.uid();
+  -- The person, if they have a user row yet: during sign-up the organisation
+  -- and company are created before the founder's row, and audit_log.user_id
+  -- must reference users.
+  v_actor   UUID := (SELECT u.id FROM public.users u WHERE u.id = auth.uid());
   v_changes JSONB := '{}'::jsonb;
   v_key     TEXT;
   v_o       TEXT;
@@ -324,6 +327,13 @@ SET search_path = ''
 AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND current_setting('app.audit_merge', true) = 'on' THEN RETURN NEW; END IF;
+  -- Deleting a user clears user_id on their entries (ON DELETE SET NULL):
+  -- allowed, as long as nothing else on the entry changes.
+  IF TG_OP = 'UPDATE' AND NEW.user_id IS DISTINCT FROM OLD.user_id
+     AND (to_jsonb(NEW) - 'user_id') = (to_jsonb(OLD) - 'user_id')
+     AND (NEW.user_id IS NULL OR EXISTS (SELECT 1 FROM public.users WHERE id = NEW.user_id)) THEN
+    RETURN NEW;
+  END IF;
   -- Removed together with its organisation (ON DELETE CASCADE): allowed.
   IF TG_OP = 'DELETE' AND (OLD.organization_id IS NULL
        OR NOT EXISTS (SELECT 1 FROM public.organizations WHERE id = OLD.organization_id)) THEN
