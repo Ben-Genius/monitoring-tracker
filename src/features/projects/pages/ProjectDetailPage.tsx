@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import { useProject } from '../hooks/useProjects';
 import { useMilestones, useUpdateMilestone, useDeleteMilestone, type Milestone } from '../hooks/useMilestones';
-import { useProjectComments, useCreateProjectComment, useProjectAttachments, useCreateProjectAttachment, type ProjectAttachment, type ProjectComment } from '../hooks/useProjectDetails';
+import { useProjectComments, useCreateProjectComment, useProjectAttachments, useCreateProjectAttachment, useDeleteProjectAttachment, type ProjectAttachment, type ProjectComment } from '../hooks/useProjectDetails';
 import ProjectTimeline from '../components/ProjectTimeline';
 import MilestoneDialog from '../components/MilestoneDialog';
 import { STATUS_LABEL } from '../utils/projectRow';
@@ -497,7 +497,7 @@ export default function ProjectDetailPage() {
 
                     {attachments.length > 0 ? (
                         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            {attachments.map(a => <li key={a.id}><AttachmentCard asset={a} /></li>)}
+                            {attachments.map(a => <li key={a.id}><AttachmentCard asset={a} canDelete={a.uploaded_by === user?.id || user?.role === 'admin' || user?.role === 'lead'} /></li>)}
                         </ul>
                     ) : (
                         <p className={cn('rounded-[14px] border border-dashed border-line-strong p-8 text-center text-[14px] dark:border-slate-700', tx.muted)}>
@@ -604,7 +604,9 @@ function CommentItem({ comment }: { comment: ProjectComment }) {
     );
 }
 
-function AttachmentCard({ asset }: { asset: ProjectAttachment }) {
+function AttachmentCard({ asset, canDelete }: { asset: ProjectAttachment; canDelete: boolean }) {
+    const remove = useDeleteProjectAttachment();
+    const [confirming, setConfirming] = useState(false);
     const open = async () => {
         if (!asset.url?.startsWith('storage://')) { window.open(asset.url, '_blank', 'noopener'); return; }
         const [, bucket, ...rest] = asset.url.replace('storage://', '/').split('/');
@@ -612,14 +614,38 @@ function AttachmentCard({ asset }: { asset: ProjectAttachment }) {
         if (error || !data) { toast.error('Couldn’t open the file'); return; }
         window.open(data.signedUrl, '_blank', 'noopener');
     };
+    const del = () => remove.mutate(asset, {
+        onSuccess: () => toast.success(`${asset.file_name} deleted`),
+        onError: e => { toast.error(e.message); setConfirming(false); },
+    });
     const size = asset.file_size ? `${(asset.file_size / 1024 / 1024).toFixed(1)} MB` : '';
     return (
-        <button type="button" onClick={open} className={cn(card, 'block w-full p-4 text-left transition-colors hover:border-line-strong dark:hover:border-slate-700', focusRing)}>
-            <span className="flex h-9 w-9 items-center justify-center rounded-[8px] bg-paper text-ink-muted dark:bg-slate-800 dark:text-slate-300">
-                <FileText className="h-5 w-5" aria-hidden />
-            </span>
-            <span className={cn('mt-3 block truncate text-[14px] font-semibold', tx.ink)} title={asset.file_name}>{asset.file_name}</span>
-            <span className={cn('mt-1 block text-[12.5px]', tx.muted)}>{[size, asset.created_at ? formatDate(asset.created_at) : ''].filter(Boolean).join(' · ')}</span>
-        </button>
+        <div className={cn(card, 'relative transition-colors hover:border-line-strong dark:hover:border-slate-700')}>
+            <button type="button" onClick={open} className={cn('block w-full rounded-[inherit] p-4 text-left', focusRing)}>
+                <span className="flex h-9 w-9 items-center justify-center rounded-[8px] bg-paper text-ink-muted dark:bg-slate-800 dark:text-slate-300">
+                    <FileText className="h-5 w-5" aria-hidden />
+                </span>
+                <span className={cn('mt-3 block truncate pr-6 text-[14px] font-semibold', tx.ink)} title={asset.file_name}>{asset.file_name}</span>
+                <span className={cn('mt-1 block text-[12.5px]', tx.muted)}>{[size, asset.created_at ? formatDate(asset.created_at) : ''].filter(Boolean).join(' · ')}</span>
+            </button>
+            {canDelete && !confirming && (
+                <button type="button" onClick={() => setConfirming(true)} aria-label={`Delete ${asset.file_name}`} title="Delete"
+                    className={cn('absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-[7px] text-ink-muted hover:bg-paper hover:text-ink dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100', focusRing)}>
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                </button>
+            )}
+            {confirming && (
+                <div role="alertdialog" aria-label={`Delete ${asset.file_name}?`}
+                    className="flex items-center justify-between gap-2 border-t border-line px-4 py-2.5 dark:border-slate-800">
+                    <span className={cn('text-[13px] font-medium', tx.ink)}>Delete this file?</span>
+                    <span className="flex gap-1.5">
+                        <Button type="button" size="sm" variant="ghost" className="h-8" onClick={() => setConfirming(false)} disabled={remove.isPending}>Cancel</Button>
+                        <Button type="button" size="sm" variant="destructive" className="h-8" onClick={del} disabled={remove.isPending} autoFocus>
+                            {remove.isPending ? 'Deleting…' : 'Delete'}
+                        </Button>
+                    </span>
+                </div>
+            )}
+        </div>
     );
 }
