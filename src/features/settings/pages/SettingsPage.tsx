@@ -13,7 +13,8 @@ import {
     CheckCircle2,
     Shield,
     Sparkles,
-    Loader2
+    Loader2,
+    Plus
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth, useAuthStore } from '@/features/auth/hooks/useAuth';
@@ -29,6 +30,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import BriefEmailSetting from '../components/BriefEmailSetting';
 import WhatsAppSetting from '../components/WhatsAppSetting';
 import CompaniesSetting from '../components/CompaniesSetting';
+import { focusAddCompany } from '../components/addCompanyField';
 import CalendarFeedSetting from '../components/CalendarFeedSetting';
 import AiSummarySetting from '../components/AiSummarySetting';
 
@@ -40,6 +42,16 @@ function getInitials(name: string): string {
         .slice(0, 2)
         .join('')
         .toUpperCase();
+}
+
+/** A labelled group of settings cards. */
+function SectionHeading({ id, title, subtitle }: { id: string; title: string; subtitle: string }) {
+    return (
+        <div className="border-b border-line pb-3 dark:border-slate-800">
+            <h2 id={id} className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">{title}</h2>
+            <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>
+        </div>
+    );
 }
 
 export default function SettingsPage() {
@@ -118,8 +130,9 @@ export default function SettingsPage() {
                     </div>
                 </div>
 
+                <div className="flex items-center gap-2 self-start sm:self-auto">
                 {companyName && (
-                    <div className="flex items-center gap-2 self-start sm:self-auto rounded-[8px] border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+                    <div className="flex items-center gap-2 rounded-[8px] border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
                         <span
                             className="h-2 w-2 rounded-full shrink-0"
                             style={{ backgroundColor: companyTheme?.primary || DEFAULT_BRAND_COLOR }}
@@ -128,8 +141,56 @@ export default function SettingsPage() {
                         <span>{companyName}</span>
                     </div>
                 )}
+                {isAdmin && (
+                    <Button type="button" variant="outline" size="sm" onClick={focusAddCompany} className="gap-1.5">
+                        <Plus className="h-4 w-4" aria-hidden />
+                        Add company
+                    </Button>
+                )}
+                </div>
             </header>
 
+            {/* Organisation: admins only, first so companies and org-wide switches are easy to find. */}
+            {isAdmin && (
+                <section aria-labelledby="settings-org" className="space-y-4">
+                    <SectionHeading id="settings-org" title="Organisation" subtitle="Settings that apply to everyone in your organisation. Only admins see these." />
+                    <div className="grid gap-6 xl:grid-cols-2 items-start">
+                        <CompaniesSetting />
+                        <div className="space-y-6">
+                            <AiSummarySetting />
+                    <Card className="rounded-[14px] border border-line bg-surface shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
+                        <CardHeader className="border-b border-line dark:border-slate-800 px-6 py-4">
+                            <div className="flex items-center gap-2.5">
+                                <Database className="h-4 w-4 text-slate-500" aria-hidden />
+                                <CardTitle className="text-base font-bold text-slate-900 dark:text-slate-100">
+                                    Data Infrastructure & Backups
+                                </CardTitle>
+                            </div>
+                        </CardHeader>
+                        <CardContent className="p-6 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            <p>
+                                Commit data is persisted in Supabase PostgreSQL with real-time replication and continuous transaction logging.
+                            </p>
+                            <div className="rounded-xl border border-line bg-paper/50 dark:border-slate-800 dark:bg-slate-800/40 p-3.5 flex items-start gap-2.5">
+                                <Shield className="h-4 w-4 text-brand mt-0.5 shrink-0" />
+                                <div>
+                                    <p className="font-semibold text-slate-800 dark:text-slate-100">
+                                        Enterprise Backup Policy
+                                    </p>
+                                    <p className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
+                                        Point-in-time recovery and automated daily snapshots are managed via the Supabase cloud dashboard.
+                                    </p>
+                                </div>
+                            </div>
+                        </CardContent>
+                    </Card>
+                        </div>
+                    </div>
+                </section>
+            )}
+
+            <section aria-labelledby={isAdmin ? 'settings-you' : undefined} className="space-y-4">
+                {isAdmin && <SectionHeading id="settings-you" title="Your account" subtitle="Your profile and how Commit reaches you. Only you see these." />}
             <div className="grid gap-6 xl:grid-cols-2 items-start">
                 {/* Column 1: Profile & Identity */}
                 <div className="space-y-6">
@@ -261,35 +322,6 @@ export default function SettingsPage() {
                         </CardContent>
                     </Card>
 
-                    {/* Admin Data & Infrastructure Panel */}
-                    {isAdmin && (
-                        <Card className="rounded-[14px] border border-line bg-surface shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-                            <CardHeader className="border-b border-line dark:border-slate-800 px-6 py-4">
-                                <div className="flex items-center gap-2.5">
-                                    <Database className="h-4 w-4 text-slate-500" aria-hidden />
-                                    <CardTitle className="text-base font-bold text-slate-900 dark:text-slate-100">
-                                        Data Infrastructure & Backups
-                                    </CardTitle>
-                                </div>
-                            </CardHeader>
-                            <CardContent className="p-6 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                                <p>
-                                    Commit data is persisted in Supabase PostgreSQL with real-time replication and continuous transaction logging.
-                                </p>
-                                <div className="rounded-xl border border-line bg-paper/50 dark:border-slate-800 dark:bg-slate-800/40 p-3.5 flex items-start gap-2.5">
-                                    <Shield className="h-4 w-4 text-brand mt-0.5 shrink-0" />
-                                    <div>
-                                        <p className="font-semibold text-slate-800 dark:text-slate-100">
-                                            Enterprise Backup Policy
-                                        </p>
-                                        <p className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
-                                            Point-in-time recovery and automated daily snapshots are managed via the Supabase cloud dashboard.
-                                        </p>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    )}
                 </div>
 
                 {/* Column 2: Appearance & Notifications */}
@@ -373,7 +405,6 @@ export default function SettingsPage() {
 
                     <WhatsAppSetting />
                     <BriefEmailSetting />
-                    <AiSummarySetting />
                     <CalendarFeedSetting />
 
                     {/* Notifications Policy Card */}
@@ -422,10 +453,9 @@ export default function SettingsPage() {
                         </CardContent>
                     </Card>
 
-                    {/* The organisation's companies; a group adds its other businesses here. */}
-                    {isAdmin && <CompaniesSetting />}
                 </div>
             </div>
+            </section>
         </div>
     );
 }
