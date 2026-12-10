@@ -148,7 +148,7 @@ function UrgentRow({ t, companyName, onOpen }: { t: BriefTask; companyName: Reco
     const company = companyName[companyOf(t) ?? ''];
     return (
         <li>
-            <button onClick={onOpen} className="flex w-full items-start gap-3 border-l-[3px] border-blocked px-5 py-4 text-left hover:bg-paper/70 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-progress dark:border-red-400 dark:hover:bg-slate-800/50">
+            <button onClick={onOpen} className="flex w-full items-start gap-3 px-5 py-4 text-left hover:bg-paper/70 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-progress dark:hover:bg-slate-800/50">
                 <Avatar name={t.owner?.name} size={36} />
                 <span className="min-w-0 flex-1">
                     <span className={cn('block text-[15px] font-semibold', tx.ink)}>{t.title}</span>
@@ -168,10 +168,16 @@ function CuratedRow({ item, onOpen }: { item: BriefItem; onOpen: () => void }) {
         <li>
             <button
                 onClick={onOpen}
-                className={cn('flex w-full items-start gap-3 px-5 py-4 text-left hover:bg-paper/70 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-progress dark:hover:bg-slate-800/50', t.is_urgent && 'border-l-[3px] border-blocked dark:border-red-400')}
+                className="flex w-full items-start gap-3 px-5 py-4 text-left hover:bg-paper/70 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-progress dark:hover:bg-slate-800/50"
             >
                 <Avatar name={t.owner?.name} size={36} />
                 <span className="min-w-0 flex-1">
+                    {/* Urgency in words, not a coloured edge. */}
+                    {t.is_urgent && (
+                        <span className="mb-1 flex items-center gap-1 text-[12px] font-bold uppercase tracking-wide text-blocked dark:text-red-300">
+                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Urgent
+                        </span>
+                    )}
                     {/* The PA's line is what Mr Blay reads first, at body size; the task title supports it. */}
                     {item.note ? (
                         <>

@@ -103,6 +103,9 @@ export interface CreateTaskInput {
     /** Required when there is no project: row-level security scopes a
      *  project-less task by its own company_id. */
     company_id?: string;
+    /** Set when someone adds a task for themselves: writing it is accepting it. */
+    acknowledged_at?: string;
+    acknowledged_by?: string;
 }
 
 export interface UpdateTaskInput {

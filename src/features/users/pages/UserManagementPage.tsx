@@ -3,7 +3,7 @@ import { Check, ChevronDown, Copy, Mail, MessageSquareText, Search, UserPlus, Us
 import { cn, getCompanyTheme } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
-import { canAdminister, canViewAllCompanies, type Role } from '@/lib/permissions';
+import { MANAGER_ROLES, canAdminister, canSetManager, canViewAllCompanies, type Role } from '@/lib/permissions';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardHeader } from '@/features/dashboard/components/primitives';
 import { tx } from '@/features/dashboard/components/tokens';
@@ -58,10 +58,30 @@ export default function UserManagementPage() {
     const resetFilters = () => { setQ(''); setRoleF('all'); setAccessF(null); setLimit(PAGE); };
     const roleCounts = useMemo(() => Object.fromEntries(ROLE_ORDER.map(r => [r, people.filter(p => p.role === r).length])), [people]);
     const opened = people.find(p => p.id === openId) ?? null;
+    const nameById = useMemo(() => new Map(people.map(p => [p.id, p.name])), [people]);
+
+    // Who this viewer may pick as someone's manager: active leads, admins and
+    // the executive (a lead picks only from their own company), never the
+    // person or anyone already below them. The database re-checks all of it.
+    const managerChoicesFor = (target: Person | null): Person[] => {
+        if (!target || !data?.reportingLinesAvailable || !canSetManager(user, target)) return [];
+        const below = new Set<string>([target.id]);
+        for (let grew = true; grew;) {
+            grew = false;
+            for (const p of people) if (p.manager_id && below.has(p.manager_id) && !below.has(p.id)) { below.add(p.id); grew = true; }
+        }
+        return people
+            .filter(p => MANAGER_ROLES.includes(p.role) && p.access !== 'deactivated' && !below.has(p.id)
+                && (user?.role !== 'lead' || p.company_id === user.company_id))
+            .sort((a, b) => a.name.localeCompare(b.name));
+    };
+    const inviteManagers = useMemo(() => !data?.reportingLinesAvailable ? [] : people
+        .filter(p => MANAGER_ROLES.includes(p.role) && p.access !== 'deactivated' && (isAdmin || p.company_id === user?.company_id))
+        .sort((a, b) => a.name.localeCompare(b.name)), [people, isAdmin, user?.company_id, data?.reportingLinesAvailable]);
 
     const inviteFor = (p?: Person) => setInvite({
         open: true,
-        initial: p ? { name: p.name, email: p.email, role: p.role, company_id: p.company_id ?? '' } : { company_id: scopeId ?? '' },
+        initial: p ? { name: p.name, email: p.email, role: p.role, company_id: p.company_id ?? '', manager_id: p.manager_id ?? '' } : { company_id: scopeId ?? '' },
     });
 
     return (
@@ -140,7 +160,7 @@ export default function UserManagementPage() {
                         </div>
                         <ul className="divide-y divide-line border-t border-line dark:divide-slate-800 dark:border-slate-800 lg:border-t-0">
                             {shown.slice(0, limit).map(p => (
-                                <PersonRow key={p.id} p={p} isSelf={p.id === user?.id} showCompany={!scopeId} maxOpen={Math.max(1, ...people.map(x => x.open))} onOpen={() => setOpenId(p.id)} onInvite={() => inviteFor(p)} />
+                                <PersonRow key={p.id} p={p} managerName={p.manager_id ? nameById.get(p.manager_id) ?? null : null} isSelf={p.id === user?.id} showCompany={!scopeId} maxOpen={Math.max(1, ...people.map(x => x.open))} onOpen={() => setOpenId(p.id)} onInvite={() => inviteFor(p)} />
                             ))}
                         </ul>
                         {shown.length > limit && (
@@ -163,6 +183,9 @@ export default function UserManagementPage() {
                 onInvite={p => { setOpenId(null); inviteFor(p); }}
                 canManageAccess={isAdmin && !!data?.deactivationAvailable}
                 onAccessChanged={() => refetch()}
+                people={people}
+                managerChoices={managerChoicesFor(opened)}
+                onManagerChanged={() => refetch()}
             />
             <InviteDialog
                 open={invite.open}
@@ -172,6 +195,8 @@ export default function UserManagementPage() {
                 companies={data?.companies ?? []}
                 allowedRoles={allowedRoles}
                 lockedCompanyId={seesAll ? null : user?.company_id}
+                managers={inviteManagers}
+                managerForStaffOnly={!isAdmin}
             />
         </div>
     );
@@ -189,7 +214,7 @@ function Select({ label, value, onChange, options }: { label: string; value: str
     );
 }
 
-function PersonRow({ p, isSelf, showCompany, maxOpen, onOpen, onInvite }: { p: Person; isSelf: boolean; showCompany: boolean; maxOpen: number; onOpen: () => void; onInvite: () => void }) {
+function PersonRow({ p, managerName, isSelf, showCompany, maxOpen, onOpen, onInvite }: { p: Person; managerName: string | null; isSelf: boolean; showCompany: boolean; maxOpen: number; onOpen: () => void; onInvite: () => void }) {
     const role = ROLES[p.role] ?? ROLES.employee;
     const blockedOut = p.access === 'no_login';
     return (
@@ -206,6 +231,7 @@ function PersonRow({ p, isSelf, showCompany, maxOpen, onOpen, onInvite }: { p: P
             </div>
             <div className="col-start-1 min-w-0 pl-12 lg:col-start-auto lg:pl-0">
                 <p className={cn('text-[13px] font-medium', tx.ink)} title={role.summary}>{role.label}</p>
+                {managerName && <p className={cn('truncate text-[12px]', tx.muted)}>Reports to {managerName}</p>}
             </div>
             <p className={cn('col-start-1 hidden min-w-0 items-center gap-1.5 truncate text-[13px] lg:col-start-auto lg:flex', tx.ink)}>
                 {p.company_name ? (<>{showCompany && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: getCompanyTheme(p.company_name).primary }} aria-hidden />}{p.company_name}</>) : <span className={tx.muted}>No company</span>}
