@@ -38,7 +38,7 @@ const RULES: Record<string, (user: Actor, p: Perms) => boolean> = {
     '/my-work': user => canReportWork(user),
     '/workload': user => canSeeWorkload(user),
     '/analytics': (_u, p) => p.can('money.view'),
-    '/approvals': (_u, p) => p.mightDo('approvals.decide') || p.mightDo('project.complete'),
+    '/approvals': (_u, p) => p.mightDo('approvals.decide') || p.mightDo('project.complete') || p.mightDo('costs.approve'),
     '/users': user => canAdminister(user),
     '/audit': user => canReadAudit(user),
     '/permissions': user => canAdminister(user),

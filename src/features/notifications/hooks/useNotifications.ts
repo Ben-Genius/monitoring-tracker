@@ -6,7 +6,7 @@ export interface AppNotification {
     id: string;
     task_id: string | null;
     project_id: string | null;
-    type: 'assigned' | 'stage_changed' | 'blocked' | 'blocking_you' | 'progress' | 'accepted' | 'comment' | 'nudge' | 'mention' | 'unblocked' | 'escalation' | 'project_owner' | 'project_member';
+    type: 'assigned' | 'stage_changed' | 'blocked' | 'blocking_you' | 'progress' | 'accepted' | 'comment' | 'nudge' | 'mention' | 'unblocked' | 'escalation' | 'project_owner' | 'project_member' | 'cost_decision';
     title: string;
     body: string | null;
     read_at: string | null;

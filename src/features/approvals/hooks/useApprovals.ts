@@ -38,14 +38,23 @@ export interface Approval {
 }
 
 /** What a request is about, as people say it. */
-export type ApprovalKind = 'task' | 'project_completion' | 'other';
+export type ApprovalKind = 'task' | 'project_completion' | 'cost' | 'other';
 export const approvalKind = (a: Pick<Approval, 'entity_type'>): ApprovalKind =>
-    a.entity_type === 'task' ? 'task' : a.entity_type === 'project_completion' ? 'project_completion' : 'other';
+    a.entity_type === 'task' || a.entity_type === 'project_completion' || a.entity_type === 'cost' ? a.entity_type : 'other';
 export const KIND_LABEL: Record<ApprovalKind, string> = {
     task: 'Task sign-off',
     project_completion: 'Project close-out',
+    cost: 'Large cost',
     other: 'Other request',
 };
+
+/** The permission that decides a request of this kind (Roles and permissions). */
+export const DECIDE_PERMISSION = {
+    task: 'approvals.decide',
+    project_completion: 'project.complete',
+    cost: 'costs.approve',
+    other: 'approvals.decide',
+} as const satisfies Record<ApprovalKind, string>;
 
 const LIST_SELECT = `
     id, project_id, requester_id, approved_by, type, title, content, entity_type, entity_id, status, comments, created_at, updated_at,
@@ -90,7 +99,8 @@ export function useApprovalHistory(opts: { companyId?: string; status: 'all' | '
             if (status !== 'all') q = q.eq('status', status);
             if (kind === 'task') q = q.eq('entity_type', 'task');
             else if (kind === 'project_completion') q = q.eq('entity_type', 'project_completion');
-            else if (kind === 'other') q = q.not('entity_type', 'in', '(task,project_completion)');
+            else if (kind === 'cost') q = q.eq('entity_type', 'cost');
+            else if (kind === 'other') q = q.not('entity_type', 'in', '(task,project_completion,cost)');
             // Characters PostgREST treats as syntax inside or() are dropped.
             const term = search.trim().replace(/[,()*%\\]/g, ' ').trim();
             if (term) q = q.or(`title.ilike.*${term}*,content.ilike.*${term}*,comments.ilike.*${term}*`);
@@ -295,6 +305,8 @@ export function useProcessApproval() {
             queryClient.invalidateQueries({ queryKey: ['project'] });
             queryClient.invalidateQueries({ queryKey: ['tasks'] });
             queryClient.invalidateQueries({ queryKey: ['completion-review'] });
+            queryClient.invalidateQueries({ queryKey: ['project-costs'] });
+            queryClient.invalidateQueries({ queryKey: ['task-costs'] });
         },
     });
 }

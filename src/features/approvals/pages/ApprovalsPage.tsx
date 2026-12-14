@@ -3,7 +3,7 @@ import { toast } from 'react-hot-toast';
 import { BadgeCheck, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, History, Inbox, Loader2, Search, Undo2, X } from 'lucide-react';
 
 import {
-    HISTORY_PAGE, KIND_LABEL, approvalKind, useApprovalHistory, useApprovalQueue, useApprovalStats, useProcessApproval,
+    DECIDE_PERMISSION, HISTORY_PAGE, KIND_LABEL, approvalKind, useApprovalHistory, useApprovalQueue, useApprovalStats, useProcessApproval,
     type Approval, type ApprovalKind,
 } from '../hooks/useApprovals';
 import { Button } from '@/components/ui/button';
@@ -58,7 +58,7 @@ export default function ApprovalsPage() {
     const { selectedCompanyId } = useCompanyStore();
     const { data: companies = [] } = useCompanies();
     // Whether this person decides anything here; each request is checked again in the panel.
-    const canDecide = mightDo('approvals.decide') || mightDo('project.complete');
+    const canDecide = mightDo('approvals.decide') || mightDo('project.complete') || mightDo('costs.approve');
 
     const [view, setView] = useState<View>('queue');
     const [openId, setOpenId] = useState<string | null>(null);
@@ -113,7 +113,7 @@ export default function ApprovalsPage() {
                 icon={BadgeCheck}
                 title="Approvals"
                 scope={scope}
-                subtitle={canDecide ? 'Sign off finished tasks and project close-outs. Oldest requests first.' : 'You can follow requests here. Someone with sign-off permission decides.'}
+                subtitle={canDecide ? 'Sign off finished tasks, large costs and project close-outs. Oldest requests first.' : 'You can follow requests here. Someone with sign-off permission decides.'}
             />
 
             <KpiRow>
@@ -294,6 +294,7 @@ function KindSelect({ value, onChange, id }: { value: KindFilter; onChange: (v: 
             <option value="all">All kinds</option>
             <option value="task">{KIND_LABEL.task}</option>
             <option value="project_completion">{KIND_LABEL.project_completion}</option>
+            <option value="cost">{KIND_LABEL.cost}</option>
             <option value="other">{KIND_LABEL.other}</option>
         </select>
     );
@@ -339,7 +340,7 @@ function ReviewPanel({ approval: a, queue, onClose, onNavigate, onOpenTask }: {
     if (!a) return <DialogShell open={false} onClose={onClose} title="">{null}</DialogShell>;
 
     const kind = approvalKind(a);
-    const canDecide = can(kind === 'project_completion' ? 'project.complete' : 'approvals.decide', a.project);
+    const canDecide = can(DECIDE_PERMISSION[kind], a.project);
     const pending = a.status === 'pending';
     const idx = queue.findIndex(q => q.id === a.id);
     const inQueue = pending && idx >= 0;
@@ -355,7 +356,9 @@ function ReviewPanel({ approval: a, queue, onClose, onNavigate, onOpenTask }: {
                 ? status === 'approved' ? 'Project closed out. It now shows as Completed.' : `Sent back. ${first} sees your note on the project.`
                 : kind === 'task'
                     ? status === 'approved' ? `Approved. ${first} sees your note on the task.` : `Sent back. The task is open again and ${first} can see why.`
-                    : status === 'approved' ? 'Approved.' : 'Sent back.';
+                    : kind === 'cost'
+                        ? status === 'approved' ? `Approved. It now counts towards the project’s costs, and ${first} has been told.` : `Sent back. It stays out of the project’s costs, and ${first} sees your note.`
+                        : status === 'approved' ? 'Approved.' : 'Sent back.';
             toast.success(next ? `${what} Showing the next request.` : what);
             onNavigate(next?.id ?? null);
         } catch (e) {
@@ -412,6 +415,11 @@ function ReviewPanel({ approval: a, queue, onClose, onNavigate, onOpenTask }: {
                             </section>
                             {pending && <p className="text-[12.5px] text-ink-muted dark:text-slate-400">Approving moves the project to Completed. Sending it back keeps it active and shows your note on the project page.</p>}
                         </>
+                    ) : kind === 'cost' ? (
+                        <>
+                            <p className="whitespace-pre-wrap rounded-[10px] border border-line p-3 text-sm text-ink dark:border-slate-800 dark:text-slate-200">{a.content || 'No details given.'}</p>
+                            {pending && <p className="text-[12.5px] text-ink-muted dark:text-slate-400">It’s above the sign-off limit, so it doesn’t count towards the project’s costs until approved. Sent back, it stays out until {first} changes it (which asks again) or removes it.</p>}
+                        </>
                     ) : (
                         <p className="whitespace-pre-wrap rounded-[10px] border border-line p-3 text-sm text-ink dark:border-slate-800 dark:text-slate-200">{a.content || 'No details given.'}</p>
                     )}
@@ -421,7 +429,7 @@ function ReviewPanel({ approval: a, queue, onClose, onNavigate, onOpenTask }: {
                     <div className="space-y-3 border-t border-line bg-surface p-5 dark:border-slate-800 dark:bg-slate-900">
                         <label htmlFor="decision-note" className="block text-sm font-semibold text-ink dark:text-slate-100">Note for {first}</label>
                         <textarea id="decision-note" rows={2} value={note} onChange={e => setNote(e.target.value)} aria-describedby="decision-note-hint"
-                            placeholder={kind === 'project_completion' ? 'e.g. Approved. Or: Close the two open snags first.' : 'e.g. Approved. Or: The delivery note isn’t signed. Attach the signed copy.'}
+                            placeholder={kind === 'project_completion' ? 'e.g. Approved. Or: Close the two open snags first.' : kind === 'cost' ? 'e.g. Approved. Or: Get a second quote first.' : 'e.g. Approved. Or: The delivery note isn’t signed. Attach the signed copy.'}
                             className="w-full rounded-[8px] border border-line bg-surface p-3 text-sm text-ink outline-none focus:border-progress focus:ring-2 focus:ring-progress/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100" />
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <p id="decision-note-hint" className="text-[12.5px] text-ink-muted dark:text-slate-400">Required to send it back.</p>

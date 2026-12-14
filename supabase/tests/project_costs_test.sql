@@ -119,6 +119,8 @@ RESET ROLE;
 UPDATE users SET deactivated_at = NULL WHERE id = 'a0000000-0000-4000-8000-000000000052';
 
 -- ── Recording costs ────────────────────────────────────────────────────────
+-- Sign-off for large costs has its own test (task_costs_test.sql).
+UPDATE organizations SET cost_signoff_limit = NULL WHERE id = '00000000-0000-4000-8000-000000000001';
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-000000000051');
 SET LOCAL ROLE authenticated;

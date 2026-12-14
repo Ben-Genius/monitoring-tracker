@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Navigate, Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { Check, Info, Loader2, Lock, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Check, Info, Loader2, Lock, Receipt, RotateCcw, ShieldCheck } from 'lucide-react';
 
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { usePermissionSettings, useResetPermissions, useSavePermissions, type PermissionChange } from '@/hooks/usePermissions';
@@ -14,7 +14,8 @@ import { PAGE_WIDTH, PageHeader, Panel } from '@/components/ui/page-kit';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DialogShell } from '@/components/ui/dialog-shell';
-import { cn, formatRelativeTime } from '@/lib/utils';
+import { cn, formatCurrency, formatRelativeTime } from '@/lib/utils';
+import { useCostSignoffLimit, useSetCostSignoffLimit } from '@/features/projects/hooks/useProjectCosts';
 
 /**
  * Settings → Roles and permissions. Admins choose what each role, and the
@@ -113,7 +114,7 @@ export default function PermissionsPage() {
             ) : (
                 <Panel icon={ShieldCheck} title="Who can do what" note="A tick means allowed">
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[880px] border-collapse text-left">
+                        <table className="w-full min-w-[1000px] border-collapse text-left">
                             <caption className="sr-only">Permissions by role. Admins can always do everything.</caption>
                             <thead>
                                 <tr className="border-b border-line dark:border-slate-800">
@@ -186,10 +187,12 @@ export default function PermissionsPage() {
                 </Panel>
             )}
 
+            <SignoffLimitPanel />
+
             <Panel icon={Info} title="How these work" bodyClassName="grid gap-4 p-5 text-[13px] leading-relaxed text-ink-muted dark:text-slate-400 md:grid-cols-3">
                 <div>
                     <p className="font-semibold text-ink dark:text-slate-200">Roles and project people add up</p>
-                    <p className="mt-1">Someone can do a thing if their role allows it, or if they own or are on the team of that project and Project owner or Team member allows it. Untick both to stop it.</p>
+                    <p className="mt-1">Someone can do a thing if their role allows it, or if they own or are on the team of that project and Project owner or Team member allows it. For costs, being assigned the task counts too (Task assignee): they record costs on that task only, and see only those. Untick all that apply to stop it.</p>
                 </div>
                 <div>
                     <p className="font-semibold text-ink dark:text-slate-200">What each role sees doesn’t change here</p>
@@ -249,5 +252,59 @@ function PermissionCell({ checked, pending, custom, label, disabled, onToggle }:
             {custom && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-ink-muted dark:bg-slate-400" aria-hidden />}
             {custom && <span className="sr-only"> (differs from the default)</span>}
         </label>
+    );
+}
+
+/** The amount above which a cost waits for sign-off before it counts. */
+function SignoffLimitPanel() {
+    const { data: limit, isLoading } = useCostSignoffLimit();
+    const setLimit = useSetCostSignoffLimit();
+    const [value, setValue] = useState('');
+    const [off, setOff] = useState(false);
+    useEffect(() => {
+        if (limit === undefined) return;
+        setOff(limit === null);
+        setValue(limit === null ? '' : String(limit));
+    }, [limit]);
+
+    const next = off ? null : value.trim() === '' ? NaN : Number(value);
+    const invalid = next !== null && (!Number.isFinite(next) || next < 0);
+    const changed = !isLoading && !invalid && next !== (limit ?? null);
+
+    const onSave = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (invalid) { toast.error('Enter the limit in cedis, for example 5000.'); return; }
+        setLimit.mutate(next, {
+            onSuccess: () => toast.success(next === null ? 'Sign-off for large costs is off' : `Costs above ${formatCurrency(next)} now need sign-off`),
+            onError: (err: Error) => toast.error(`Couldn’t save: ${err.message}`),
+        });
+    };
+
+    return (
+        <Panel icon={Receipt} title="Sign-off for large costs" bodyClassName="p-5">
+            <form onSubmit={onSave} className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+                <div className="max-w-xl space-y-3 text-[13px] text-ink-muted dark:text-slate-400">
+                    <p>
+                        A cost above this amount waits in Approvals and doesn’t count towards the project until someone who may
+                        approve large costs signs it off. Costs those people record themselves count straight away.
+                    </p>
+                    <label className="flex items-center gap-2 text-ink dark:text-slate-200">
+                        <input type="checkbox" checked={off} onChange={e => setOff(e.target.checked)} className="h-4 w-4 accent-ink dark:accent-slate-100" />
+                        No sign-off: every cost counts straight away
+                    </label>
+                </div>
+                <div className="flex items-end gap-2">
+                    <div className="space-y-1.5">
+                        <label htmlFor="signoff-limit" className="block text-sm font-semibold text-ink dark:text-slate-100">Limit (GHS)</label>
+                        <input id="signoff-limit" type="number" inputMode="decimal" min={0} step="0.01" value={value} disabled={off || isLoading}
+                            onChange={e => setValue(e.target.value)} aria-invalid={invalid}
+                            className="h-10 w-40 rounded-[8px] border border-line bg-surface px-3 text-sm tabular-nums text-ink outline-none focus:border-progress focus:ring-2 focus:ring-progress/20 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100" />
+                    </div>
+                    <Button type="submit" size="sm" className="h-10 gap-1.5" disabled={!changed || setLimit.isPending}>
+                        {setLimit.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />} Save
+                    </Button>
+                </div>
+            </form>
+        </Panel>
     );
 }
