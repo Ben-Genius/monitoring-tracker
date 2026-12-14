@@ -9,6 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCreateProject, useCompanies, useOnlyCompany, type CreateProjectInput } from '../hooks/useProjects';
 import { useUsers } from '@/features/users/hooks/useUsers';
 import { roleLabel } from '@/lib/roles';
+import { MultiSelect } from '@/components/ui/multi-select';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { canAdminister } from '@/lib/permissions';
@@ -65,7 +66,19 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
     const companyId = watch('company_id');
     const { data: people = [] } = useUsers(companyId || undefined);
     const owners = companyId ? people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_id === companyId) : [];
-    useEffect(() => { setValue('engineer_id', ''); }, [companyId, setValue]);
+    const [team, setTeam] = useState<string[]>([]);
+    useEffect(() => { setValue('engineer_id', ''); setTeam([]); }, [companyId, setValue]);
+    const ownerId = watch('engineer_id');
+    // The owner isn't also a team member.
+    useEffect(() => { if (ownerId) setTeam(t => t.filter(id => id !== ownerId)); }, [ownerId]);
+
+    /** Adds the chosen team once the project exists. The project is kept even if this fails. */
+    const addTeam = async (projectId: string) => {
+        const ids = team.filter(id => id !== ownerId);
+        if (!ids.length) return;
+        const { error } = await supabase.from('project_members').insert(ids.map(user_id => ({ project_id: projectId, user_id })));
+        if (error) throw new Error(`The project was created, but the team wasn’t added: ${error.message}. Add them from the project page.`);
+    };
 
     const close = () => { setSaveError(null); onClose(); };
 
@@ -86,17 +99,21 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
                     if (error) throw new Error(`The project was created, but its owner or budget wasn't saved: ${error.message}`);
                     queryClient.invalidateQueries({ queryKey: ['projects'] });
                 }
-                reset(); setTemplateId(''); close();
+                if (newId) await addTeam(newId);
+                reset(); setTeam([]); setTemplateId(''); close();
                 return;
             }
-            await createProject.mutateAsync({
+            const created = await createProject.mutateAsync({
                 ...data,
                 description: data.description || undefined,
                 start_date: data.start_date || undefined,
                 engineer_id: data.engineer_id || null,
                 budget: data.budget ?? null,
             } as CreateProjectInput);
+            await addTeam(created.id);
+            queryClient.invalidateQueries({ queryKey: ['projects'] });
             reset();
+            setTeam([]);
             close();
         } catch (error) {
             // Keep the form filled in and say what went wrong, instead of failing silently.
@@ -147,6 +164,15 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
                             {owners.map(p => <option key={p.id} value={p.id}>{p.name} · {roleLabel(p.role)}</option>)}
                         </select>
                     </Field>
+
+                    {companyId && owners.length > 1 && (
+                        <Field id="np-team" label="Team" className="md:col-span-2"
+                            hint="Optional. Others who will work on it with the owner. They can record costs and ask for close-out.">
+                            <MultiSelect id="np-team" aria-describedby="np-team-hint"
+                                options={owners.filter(p => p.id !== ownerId).map(p => ({ value: p.id, label: `${p.name} · ${roleLabel(p.role)}` }))}
+                                selected={team} onChange={setTeam} placeholder="Type a name" />
+                        </Field>
+                    )}
 
                     <Field id="np-start" label="Start date" required={!!template}>
                         <input id="np-start" type="date" {...register('start_date')} className={fieldCls} />

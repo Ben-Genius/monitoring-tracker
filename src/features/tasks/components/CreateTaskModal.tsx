@@ -59,7 +59,8 @@ export default function CreateTaskModal({ open, onClose, initialProjectId, forSe
     const { data: companyUsers } = useUsers(targetCompanyId);
 
     // A project's tasks go to its owner unless someone else is chosen.
-    const projectOwner = selectedProject?.engineer_id;
+    // Not someone who has left.
+    const projectOwner = selectedProject?.owner?.deactivated_at ? null : selectedProject?.engineer_id;
     useEffect(() => {
         if (!open || forSelf || !projectOwner) return;
         if (getValues('assignee_ids').length === 0) setValue('assignee_ids', [projectOwner]);

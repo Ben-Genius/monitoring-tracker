@@ -7,7 +7,7 @@ import { STATUS_LABEL, type ProjectRow } from '../utils/projectRow';
 export default function ProjectCard({ project: p, showCompany }: { project: ProjectRow; showCompany: boolean }) {
     const meta = [
         p.service_type && p.service_type.charAt(0).toUpperCase() + p.service_type.slice(1),
-        p.owner_name ? `Owner: ${p.owner_name}` : 'No owner yet',
+        p.owner_name ? `Owner: ${p.owner_label}${p.members?.length ? ` +${p.members.length}` : ''}` : 'No owner yet',
         p.start_date && `Started ${formatDate(p.start_date)}`,
     ].filter(Boolean) as string[];
 

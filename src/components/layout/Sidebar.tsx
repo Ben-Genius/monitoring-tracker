@@ -1,15 +1,18 @@
 import { useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, CheckSquare, FolderKanban, BarChart3, Settings, Users, LogOut, X, Sunrise, BadgeCheck, ListChecks, Users2, ScrollText } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, FolderKanban, BarChart3, Settings, Users, LogOut, X, Sunrise, BadgeCheck, ListChecks, Users2, ScrollText, ShieldCheck } from 'lucide-react';
 import InstallAppButton from './InstallAppButton';
 import { cn, getCompanyTheme, DEFAULT_BRAND_COLOR } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
 import { useCompanies } from '@/features/projects/hooks/useProjects';
 import ThemeToggle from '@/components/ThemeToggle';
-import { canReadBrief, canApprove, canAdminister, canReportWork, canSeeWorkload, canReadAudit } from '@/lib/permissions';
+import { canReadBrief, canAdminister, canReportWork, canSeeWorkload, canReadAudit } from '@/lib/permissions';
+import { useCan } from '@/hooks/usePermissions';
 import { roleLabel } from '@/lib/roles';
 import { prefetchRoute } from '@/lib/routeChunks';
+
+type MightDo = ReturnType<typeof useCan>['mightDo'];
 
 // Pipeline (sales deals) and Reports (placeholder cards) were removed: neither
 // serves project accountability. Their code is still in src/features.
@@ -21,9 +24,11 @@ const NAV = [
     { name: 'Tasks', href: '/tasks', icon: CheckSquare },
     { name: 'Workload', href: '/workload', icon: Users2, show: canSeeWorkload },
     { name: 'Analytics', href: '/analytics', icon: BarChart3 },
-    { name: 'Approvals', href: '/approvals', icon: BadgeCheck, show: canApprove },
+    // Shown to whoever may decide something there (set in Roles and permissions).
+    { name: 'Approvals', href: '/approvals', icon: BadgeCheck, show: (_u: unknown, may: MightDo) => may('approvals.decide') || may('project.complete') },
     { name: 'People', href: '/users', icon: Users, show: canAdminister },
     { name: 'Audit trail', href: '/audit', icon: ScrollText, show: canReadAudit },
+    { name: 'Roles and permissions', href: '/permissions', icon: ShieldCheck, show: canAdminister },
     { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
@@ -37,7 +42,8 @@ export default function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
     const { user, signOut } = useAuth();
     const { selectedCompanyId } = useCompanyStore();
     const { data: companies = [] } = useCompanies();
-    const nav = useMemo(() => NAV.filter(i => !i.show || i.show(user)), [user]);
+    const { mightDo } = useCan();
+    const nav = useMemo(() => NAV.filter(i => !i.show || i.show(user, mightDo)), [user, mightDo]);
 
     const companyName = selectedCompanyId === 'all' ? '' : companies.find(c => c.id === selectedCompanyId)?.name ?? '';
     const accent = companyName ? getCompanyTheme(companyName).primary : DEFAULT_BRAND_COLOR;

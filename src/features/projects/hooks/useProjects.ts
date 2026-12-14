@@ -10,6 +10,8 @@ export interface Project {
     // 'scheduled' and 'bidding' arrive from the Baserow sync.
     status: 'active' | 'completed' | 'on_hold' | 'scheduled' | 'bidding';
     service_type: string | null;
+    /** Who the work is for. Synced from Baserow for mirrored projects. */
+    client: string | null;
     contract_value: number;
     /** Total of the project's spent costs, kept by the database from project_costs. */
     actual_cost: number;
@@ -24,7 +26,9 @@ export interface Project {
     engineer_id: string | null;
     /** Set for projects mirrored from Baserow, which owns their owner and budget. */
     baserow_id: number | null;
-    owner?: { id: string; name: string } | null;
+    owner?: { id: string; name: string; deactivated_at?: string | null } | null;
+    /** People working on it alongside the owner. */
+    members?: ProjectMember[];
     company?: {
         name: string;
     };
@@ -33,6 +37,11 @@ export interface Project {
         email: string;
     };
     tasks?: { id: string; title: string; stage: string }[];
+}
+
+export interface ProjectMember {
+    user_id: string;
+    user: { id: string; name: string; role: string; deactivated_at: string | null } | null;
 }
 
 export interface CreateProjectInput {
@@ -46,6 +55,7 @@ export interface CreateProjectInput {
     status?: Project['status'];
     engineer_id?: string | null;
     budget?: number | null;
+    client?: string | null;
 }
 
 /**
@@ -62,7 +72,8 @@ export function useProjects(companyId?: string, includeArchived = false) {
           *,
           company:companies(name),
           creator:users!projects_created_by_fkey(name),
-          owner:users!projects_engineer_id_fkey(id, name),
+          owner:users!projects_engineer_id_fkey(id, name, deactivated_at),
+          members:project_members(user_id, user:users!project_members_user_id_fkey(id, name, role, deactivated_at)),
           tasks!tasks_project_id_fkey(id, title, stage)
         `)
                 .order('created_at', { ascending: false });
@@ -98,7 +109,8 @@ export function useProject(id: string) {
           *,
           company:companies(name),
           creator:users!projects_created_by_fkey(name, email),
-          owner:users!projects_engineer_id_fkey(id, name),
+          owner:users!projects_engineer_id_fkey(id, name, deactivated_at),
+          members:project_members(user_id, user:users!project_members_user_id_fkey(id, name, role, deactivated_at)),
           tasks!tasks_project_id_fkey(id, title, stage)
         `)
                 .eq('id', id)

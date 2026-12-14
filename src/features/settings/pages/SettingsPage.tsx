@@ -14,8 +14,11 @@ import {
     Shield,
     Sparkles,
     Loader2,
-    Plus
+    Plus,
+    ShieldCheck,
+    ChevronRight
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth, useAuthStore } from '@/features/auth/hooks/useAuth';
 import { useCompanies } from '@/features/projects/hooks/useProjects';
@@ -152,6 +155,15 @@ export default function SettingsPage() {
                     <div className="grid gap-6 xl:grid-cols-2 items-start">
                         <CompaniesSetting />
                         <div className="space-y-6">
+                            <Link to="/permissions"
+                                className="group flex items-center gap-4 rounded-[14px] border border-line bg-surface px-6 py-5 shadow-sm transition-colors hover:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/60">
+                                <ShieldCheck className="h-5 w-5 shrink-0 text-slate-500" aria-hidden />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block text-base font-bold text-slate-900 dark:text-slate-100">Roles and permissions</span>
+                                    <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">Choose who can create, edit and delete projects, manage teams and costs, and sign work off.</span>
+                                </span>
+                                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" aria-hidden />
+                            </Link>
                             <AiSummarySetting />
                     <Card className="rounded-[14px] border border-line bg-surface shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
                         <CardHeader className="border-b border-line dark:border-slate-800 px-6 py-4">

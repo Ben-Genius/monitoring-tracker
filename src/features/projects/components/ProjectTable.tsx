@@ -80,8 +80,9 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
                                     {/* Project owner */}
                                     <td className="max-w-[160px] px-3 py-3.5 text-xs">
                                         {p.owner_name
-                                            ? <span className={cn('block truncate font-medium', tx.ink)} title={p.owner_name}>{p.owner_name}</span>
+                                            ? <span className={cn('block truncate font-medium', p.owner?.deactivated_at ? 'text-blocked dark:text-red-300' : tx.ink)} title={p.team_names}>{p.owner_label}</span>
                                             : <span className={tx.faint}>Not assigned</span>}
+                                        {(p.members?.length ?? 0) > 0 && <span className={cn('block text-[11.5px]', tx.muted)}>+ {p.members!.length} on the team</span>}
                                     </td>
 
                                     {/* Status Badge */}

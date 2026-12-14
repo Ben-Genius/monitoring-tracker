@@ -33,28 +33,12 @@ export function canAdminister(user: Actor): boolean {
     return user?.role === 'admin';
 }
 
-/** Accepts completed work and approves stage transitions. */
-export function canApprove(user: Actor): boolean {
-    return user?.role === 'admin' || user?.role === 'lead';
-}
-
-/**
- * Names or changes who runs a project day to day. Mirrors
- * private.check_project_owner(): whoever creates a project may name its owner,
- * but only these roles may change it afterwards.
+/*
+ * Creating, editing and deleting projects, choosing owners and teams, costs,
+ * close-out and sign-off are set by admins in Roles and permissions: ask
+ * `useCan()` (src/hooks/usePermissions.ts), which follows the same rule as the
+ * database. What each role can see stays fixed here.
  */
-export function canAssignProjectOwner(user: Actor): boolean {
-    return user?.role === 'admin' || user?.role === 'lead' || user?.role === 'pa';
-}
-
-/**
- * Records, edits and deletes a project's costs and sets its budget: admins,
- * project leads, and the project's own owner. Mirrors the project_costs rules.
- */
-export function canManageProjectCosts(user: { id: string; role: Role } | null | undefined, project: { engineer_id?: string | null } | null | undefined): boolean {
-    if (!user || !project) return false;
-    return user.role === 'admin' || user.role === 'lead' || (!!project.engineer_id && project.engineer_id === user.id);
-}
 
 /** Roles that can be someone's manager. */
 export const MANAGER_ROLES: Role[] = ['lead', 'admin', 'executive'];

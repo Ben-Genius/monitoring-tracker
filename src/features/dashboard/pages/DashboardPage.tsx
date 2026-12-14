@@ -9,7 +9,8 @@ import { useTasks } from '@/features/tasks/hooks/useTasks';
 import { useDashboardStats, useRecentApprovals } from '../hooks/useDashboard';
 import { useRecentAuditLogs } from '@/features/audit/hooks/useAuditLog';
 import { useBrief } from '@/features/brief/hooks/useBrief';
-import { canApprove, canReadBrief } from '@/lib/permissions';
+import { canReadBrief } from '@/lib/permissions';
+import { useCan } from '@/hooks/usePermissions';
 import KpiTiles from '../components/KpiTiles';
 import WorkloadCard from '../components/WorkloadCard';
 import AttentionCard from '../components/AttentionCard';
@@ -34,10 +35,11 @@ export default function DashboardPage() {
     const { data: brief } = useBrief(selectedCompanyId);
     const { data: activity = [] } = useRecentAuditLogs(5);
     const { data: approvals = [] } = useRecentApprovals(5, selectedCompanyId);
+    const { mightDo } = useCan();
 
     const isStaff = user?.role === 'employee';
     const readsBrief = canReadBrief(user);
-    const showApprovals = canApprove(user);
+    const showApprovals = mightDo('approvals.decide') || mightDo('project.complete');
     const scopeName = scopeId ? companies.find(c => c.id === scopeId)?.name ?? 'your company' : 'all companies';
     const pending = approvals.filter(a => a.status === 'pending');
 

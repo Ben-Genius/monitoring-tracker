@@ -1,6 +1,15 @@
 import type { Project } from '../hooks/useProjects';
 import { summariseCosts } from './costs';
 
+export const SERVICE_TYPES = [
+    { label: 'Construction', value: 'construction' },
+    { label: 'Logistics', value: 'logistics' },
+    { label: 'Technical', value: 'technical' },
+    { label: 'Manpower', value: 'manpower' },
+    { label: 'Energy', value: 'energy' },
+    { label: 'Mining', value: 'mining' },
+];
+
 export const STATUS_LABEL: Record<Project['status'], string> = {
     bidding: 'Bidding',
     scheduled: 'Scheduled',
@@ -14,6 +23,10 @@ export interface ProjectRow extends Project {
     company_name: string;
     /** Empty when nobody owns the project yet. */
     owner_name: string;
+    /** For filtering and display: the owner's name, "(has left)" when deactivated, or "No owner". */
+    owner_label: string;
+    /** Owner and team, for search. */
+    team_names: string;
     open_tasks: number;
     blocked_tasks: number;
     done_tasks: number;
@@ -37,6 +50,8 @@ export function toProjectRow(p: Project): ProjectRow {
         ...p,
         company_name: p.company?.name ?? '',
         owner_name: p.owner?.name ?? '',
+        owner_label: p.owner ? `${p.owner.name}${p.owner.deactivated_at ? ' (has left)' : ''}` : 'No owner',
+        team_names: [p.owner?.name, ...(p.members ?? []).map(m => m.user?.name)].filter(Boolean).join(', '),
         open_tasks: open,
         blocked_tasks: blocked,
         done_tasks: done,

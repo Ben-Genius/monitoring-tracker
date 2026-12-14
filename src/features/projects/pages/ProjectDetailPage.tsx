@@ -1,13 +1,11 @@
 import { useState, useMemo, useRef, type KeyboardEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { ArrowLeft, Check, ChevronRight, FileText, Link2, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, FileText, Link2, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { cn, formatCurrency, formatCurrencyCompact, formatDate, getCompanyTheme } from '@/lib/utils';
-import { canApprove, canAssignProjectOwner, canManageProjectCosts } from '@/lib/permissions';
-import { roleLabel } from '@/lib/roles';
+import { useCan } from '@/hooks/usePermissions';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { useCreateApproval } from '@/features/approvals/hooks/useApprovals';
 import { useTasks, type Task } from '@/features/tasks/hooks/useTasks';
 import CreateTaskModal from '@/features/tasks/components/CreateTaskModal';
 import TaskDetailModal from '@/features/tasks/components/TaskDetailModal';
@@ -16,8 +14,9 @@ import { tx } from '@/features/dashboard/components/tokens';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { useProject, useUpdateProject, type Project } from '../hooks/useProjects';
-import { useUsers } from '@/features/users/hooks/useUsers';
+import { useProject } from '../hooks/useProjects';
+import EditProjectModal from '../components/EditProjectModal';
+import { ChangeOwnerDialog, TeamCard } from '../components/ProjectTeam';
 import { useMilestones, useUpdateMilestone, useDeleteMilestone, type Milestone } from '../hooks/useMilestones';
 import { useProjectComments, useCreateProjectComment, useProjectAttachments, useCreateProjectAttachment, useDeleteProjectAttachment, type ProjectAttachment, type ProjectComment } from '../hooks/useProjectDetails';
 import ProjectTimeline from '../components/ProjectTimeline';
@@ -25,6 +24,8 @@ import MilestoneDialog from '../components/MilestoneDialog';
 import { STATUS_LABEL } from '../utils/projectRow';
 import SaveAsTemplate from '../components/SaveAsTemplate';
 import ProjectCosts from '../components/ProjectCosts';
+import { CloseOutDialog, CloseOutStatus } from '../components/CloseOut';
+import { useProjectCloseOutRequest } from '@/features/approvals/hooks/useApprovals';
 import { summariseCosts } from '../utils/costs';
 
 const STAGE_LABEL: Record<Task['stage'], string> = {
@@ -49,13 +50,13 @@ const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:o
 export default function ProjectDetailPage() {
     const { id = '' } = useParams();
     const { user } = useAuth();
+    const { can } = useCan();
     const { data: project, isLoading } = useProject(id);
     const { data: tasks = [], isLoading: tasksLoading } = useTasks({ project_id: id });
     const { data: comments = [], isLoading: commentsLoading } = useProjectComments(id);
     const { data: attachments = [] } = useProjectAttachments(id);
     const { data: milestones = [] } = useMilestones(id);
     const createAttachment = useCreateProjectAttachment();
-    const createApproval = useCreateApproval();
     const createComment = useCreateProjectComment();
     const updateMilestone = useUpdateMilestone();
     const deleteMilestone = useDeleteMilestone();
@@ -65,6 +66,11 @@ export default function ProjectDetailPage() {
     const [descExpanded, setDescExpanded] = useState(false);
     const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
     const [isMilestoneOpen, setIsMilestoneOpen] = useState(false);
+    const [isCloseOutOpen, setIsCloseOutOpen] = useState(false);
+    const [isEditOpen, setIsEditOpen] = useState(false);
+    const [isOwnerOpen, setIsOwnerOpen] = useState(false);
+    const { data: closeOutRequest } = useProjectCloseOutRequest(id);
+    const closeOutPending = closeOutRequest?.status === 'pending';
     const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
@@ -127,30 +133,17 @@ export default function ProjectDetailPage() {
     const cost = money.spent;
     // A margin with no recorded cost would read as 100%, so it is left empty instead.
     const margin = money.marginToDate;
-    const isOwner = !!user && project.engineer_id === user.id;
-    const canManageCosts = canManageProjectCosts(user, project);
+    const canManageCosts = can('costs.record', project);
     // Approvals can only move an active project to completed (see useUpdateApproval).
     // The owner runs the project, so they may ask too; a lead or admin approves.
-    const canRequestCompletion = project.status === 'active' && (canApprove(user) || isOwner);
-
-    const requestCompletion = async () => {
-        if (!user) return;
-        try {
-            await createApproval.mutateAsync({
-                project_id: project.id,
-                type: 'stage_transition',
-                content: `Request to mark "${project.name}" as completed and handed over`,
-                entity_type: 'project_completion',
-                entity_id: project.id,
-                requester_id: user.id,
-                comments: `${stats.done} of ${stats.total} tasks done, ${milestonesDone} of ${milestones.length} milestones done.`,
-            });
-            toast.success('Sent for approval. The project moves to Handed over once it is approved.');
-        } catch (error) {
-            console.error(error);
-            toast.error("Couldn't send the request. Try again.");
-        }
-    };
+    const canRequestCompletion = ['active', 'on_hold', 'scheduled'].includes(project.status) && can('project.request_close_out', project);
+    // Any of these opens the edit form; it then offers only the fields allowed.
+    const canEdit = can('project.edit', project) || can('project.complete', project) || can('project.move_company', project);
+    const canManageTeam = can('project.manage_team', project);
+    // Baserow's "Project Engineer" decides the owner of a mirrored project.
+    const canChangeOwner = can('project.assign_owner', project) && !project.baserow_id;
+    const ownerLeft = !!project.owner?.deactivated_at;
+    const teamSize = project.members?.length ?? 0;
 
     const copyLink = async () => {
         try {
@@ -223,15 +216,34 @@ export default function ProjectDetailPage() {
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-start justify-end gap-2">
+                        {canEdit && (
+                            <Button variant="outline" onClick={() => setIsEditOpen(true)} className="shrink-0 gap-1.5">
+                                <Pencil className="h-4 w-4" aria-hidden /> Edit project
+                            </Button>
+                        )}
                         {['admin', 'pa', 'lead'].includes(user?.role ?? '') && <SaveAsTemplate projectId={project.id} projectName={project.name} />}
-                        {canRequestCompletion && (
-                            <Button onClick={requestCompletion} disabled={createApproval.isPending} className={cn('shrink-0 gap-1.5', primaryBtn)}>
-                                <Check className="h-4 w-4" aria-hidden />
-                                {createApproval.isPending ? 'Sending…' : 'Request completion'}
+                        {canRequestCompletion && !closeOutPending && (
+                            <Button onClick={() => setIsCloseOutOpen(true)} className={cn('shrink-0 gap-1.5', primaryBtn)}
+                                title="Ask a project lead or admin to sign this project off as finished">
+                                <Check className="h-4 w-4" aria-hidden /> Close out project
                             </Button>
                         )}
                     </div>
                 </div>
+
+                {ownerLeft && project.status !== 'completed' && (
+                    <div role="status" className="flex flex-col gap-2 rounded-[12px] border border-blocked/30 bg-blocked/5 px-4 py-3 dark:border-red-400/30 dark:bg-red-950/30 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="flex items-center gap-2 text-[13.5px] font-medium text-ink dark:text-slate-100">
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-blocked dark:text-red-300" aria-hidden />
+                            {project.owner!.name} has left but still owns this project.
+                        </p>
+                        {canChangeOwner
+                            ? <Button size="sm" variant="outline" onClick={() => setIsOwnerOpen(true)} className="shrink-0">Hand it over</Button>
+                            : <span className="text-[12.5px] text-ink-muted dark:text-slate-400">{project.baserow_id ? 'Change the Project Engineer in Baserow.' : 'A project lead or admin can hand it over.'}</span>}
+                    </div>
+                )}
+
+                <CloseOutStatus project={project} canRequest={canRequestCompletion} onRequestAgain={() => setIsCloseOutOpen(true)} />
 
                 {/* Key figures: each fact appears once on the page. */}
                 <dl className={cn(card, 'grid grid-cols-2 gap-x-6 gap-y-5 p-5 lg:grid-cols-5')}>
@@ -269,7 +281,13 @@ export default function ProjectDetailPage() {
                         </dd>
                         {stats.blocked > 0 && <dd className="mt-1 text-[12.5px] font-semibold text-blocked dark:text-red-300">{stats.blocked} blocked</dd>}
                     </div>
-                    <OwnerFigure project={project} canChange={canAssignProjectOwner(user) && !project.baserow_id} team={team} />
+                    <Figure
+                        label="Project owner"
+                        value={project.owner ? `${project.owner.name}${ownerLeft ? ' (has left)' : ''}` : 'Not assigned'}
+                        faint={!project.owner}
+                        danger={ownerLeft}
+                        sub={teamSize ? `+ ${teamSize} on the team` : team.length ? `${team.length} ${team.length === 1 ? 'person' : 'people'} on tasks` : undefined}
+                    />
                 </dl>
             </header>
 
@@ -344,8 +362,11 @@ export default function ProjectDetailPage() {
                             )}
                         </section>
 
+                        <div className="space-y-5 lg:col-span-2">
+                        <TeamCard project={project} canManageTeam={canManageTeam} canChangeOwner={canChangeOwner} onChangeOwner={() => setIsOwnerOpen(true)} alsoOnTasks={team} />
+
                         {/* Open tasks */}
-                        <section aria-labelledby="open-heading" className={cn(card, 'p-5 lg:col-span-2')}>
+                        <section aria-labelledby="open-heading" className={cn(card, 'p-5')}>
                             <h2 id="open-heading" className={cn('text-[15px] font-semibold', tx.ink)}>Open tasks</h2>
                             {tasksLoading ? (
                                 <p className={cn('mt-4 text-[13px]', tx.muted)}>Loading tasks…</p>
@@ -374,6 +395,7 @@ export default function ProjectDetailPage() {
                                 </button>
                             )}
                         </section>
+                        </div>
                     </div>
                 </TabsContent>
 
@@ -512,73 +534,14 @@ export default function ProjectDetailPage() {
             <CreateTaskModal open={isCreateTaskOpen} onClose={() => setIsCreateTaskOpen(false)} initialProjectId={id} />
             <TaskDetailModal taskId={selectedTaskId} open={!!selectedTaskId} onClose={() => setSelectedTaskId(null)} onOpenTask={setSelectedTaskId} />
             <MilestoneDialog projectId={id} open={isMilestoneOpen} onClose={() => setIsMilestoneOpen(false)} />
+            <CloseOutDialog project={project} open={isCloseOutOpen} onClose={() => setIsCloseOutOpen(false)} />
+            <EditProjectModal project={project} open={isEditOpen} onClose={() => setIsEditOpen(false)} />
+            <ChangeOwnerDialog project={project} open={isOwnerOpen} onClose={() => setIsOwnerOpen(false)} />
         </div>
     );
 }
 
 // --- Sub-components ---
-
-/**
- * Who runs the project day to day, with everyone else working on its tasks.
- * Admins, leads and PAs can change it, except on Baserow projects, where
- * Baserow's "Project Engineer" decides.
- */
-function OwnerFigure({ project, canChange, team }: { project: Project; canChange: boolean; team: string[] }) {
-    const update = useUpdateProject(project.id);
-    const { data: people = [] } = useUsers(project.company_id);
-    const [editing, setEditing] = useState(false);
-    const owner = project.owner?.name;
-    const others = team.filter(n => n !== owner);
-    const candidates = people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_id === project.company_id);
-
-    const change = (id: string) => update.mutate({ engineer_id: id || null }, {
-        onSuccess: () => {
-            setEditing(false);
-            const name = candidates.find(p => p.id === id)?.name;
-            toast.success(name ? `${name} now owns this project` : 'Owner removed');
-        },
-        onError: e => toast.error(e.message),
-    });
-
-    return (
-        <div className="min-w-0">
-            <dt className={cn('text-[12px]', tx.muted)}>Project owner</dt>
-            {editing ? (
-                <dd className="mt-1 flex flex-col gap-1.5">
-                    <label htmlFor="owner-select" className="sr-only">Project owner</label>
-                    <select id="owner-select" autoFocus defaultValue={project.engineer_id ?? ''} disabled={update.isPending}
-                        onChange={e => change(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setEditing(false); }}
-                        className="h-9 w-full rounded-[8px] border border-line bg-surface px-2 text-[13.5px] text-ink dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
-                        <option value="">No owner</option>
-                        {candidates.map(p => <option key={p.id} value={p.id}>{p.name} · {roleLabel(p.role)}</option>)}
-                    </select>
-                    <button type="button" onClick={() => setEditing(false)} className={cn('self-start rounded-[4px] text-[12.5px] font-medium hover:underline', tx.muted, focusRing)}>Cancel</button>
-                </dd>
-            ) : (
-                <>
-                    <dd className="mt-1 flex items-center gap-2">
-                        {owner ? (
-                            <>
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-paper text-[10.5px] font-semibold text-ink dark:bg-slate-800 dark:text-slate-200" aria-hidden>{initials(owner)}</span>
-                                <span className={cn('truncate text-[15px] font-semibold', tx.ink)} title={owner}>{owner}</span>
-                            </>
-                        ) : <span className={cn('text-[14px]', tx.muted)}>Not assigned</span>}
-                    </dd>
-                    <dd className={cn('mt-0.5 text-[12.5px]', tx.muted)} title={others.join(', ') || undefined}>
-                        {others.length > 0 ? `+ ${others.length} ${others.length === 1 ? 'person' : 'people'} on tasks` : project.baserow_id && owner ? 'From Baserow' : null}
-                    </dd>
-                    {canChange && (
-                        <dd>
-                            <button type="button" onClick={() => setEditing(true)} className={cn('mt-0.5 rounded-[4px] text-[12.5px] font-medium underline-offset-2 hover:underline', tx.ink, focusRing)}>
-                                {owner ? 'Change' : 'Assign owner'}
-                            </button>
-                        </dd>
-                    )}
-                </>
-            )}
-        </div>
-    );
-}
 
 function Figure({ label, value, sub, faint, danger }: { label: string; value: string; sub?: string; faint?: boolean; danger?: boolean }) {
     return (

@@ -85,10 +85,20 @@ SELECT tests.check('the new owner is told',
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-000000000052');
 SET LOCAL ROLE authenticated;
-SELECT tests.refused('staff cannot reassign a project',
-  $$UPDATE projects SET engineer_id = 'a0000000-0000-4000-8000-000000000052' WHERE id = 'd0000000-0000-4000-8000-000000000001'$$);
+SELECT tests.check('staff who are not on a project cannot reassign it',
+  tests.rows_changed($$UPDATE projects SET engineer_id = 'a0000000-0000-4000-8000-000000000052' WHERE id = 'd0000000-0000-4000-8000-000000000001'$$) = 0
+  AND tests.owner('d0000000-0000-4000-8000-000000000001') = 'a0000000-0000-4000-8000-000000000051');
+SELECT tests.check('staff who are not on a project cannot edit it',
+  tests.rows_changed($$UPDATE projects SET description = 'Hijacked' WHERE id = 'd0000000-0000-4000-8000-000000000001'$$) = 0);
+RESET ROLE;
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000051');
+SET LOCAL ROLE authenticated;
 UPDATE projects SET description = 'Warehouse fit-out' WHERE id = 'd0000000-0000-4000-8000-000000000001';
-SELECT tests.check('staff can still edit other project fields', true);
+SELECT tests.check('the owner can edit the project''s details',
+  (SELECT description FROM projects WHERE id = 'd0000000-0000-4000-8000-000000000001') = 'Warehouse fit-out');
+SELECT tests.refused('the owner cannot hand the project to someone else',
+  $$UPDATE projects SET engineer_id = 'a0000000-0000-4000-8000-000000000052' WHERE id = 'd0000000-0000-4000-8000-000000000001'$$);
 RESET ROLE;
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-0000000000aa');
