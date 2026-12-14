@@ -466,7 +466,8 @@ export default function ProjectDetailPage() {
 
                 {/* --- Costs --- */}
                 {seesMoney && <TabsContent value="costs" className="mt-0 outline-none">
-                    <ProjectCosts project={project} canManage={canManageCosts} />
+                    <ProjectCosts project={project} canManage={canManageCosts} canApprove={can('costs.approve', project)}
+                        tasks={tasks.map(t => ({ id: t.id, title: t.title }))} />
                 </TabsContent>}
 
                 {/* --- Discussion --- */}

@@ -1,31 +1,36 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { AlertCircle, Check, Download, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DialogShell } from '@/components/ui/dialog-shell';
 import { cn, formatCurrency, formatCurrencyCompact, formatDate } from '@/lib/utils';
 import { day, downloadCsv } from '@/lib/exportCsv';
 import { tx } from '@/features/dashboard/components/tokens';
 import { useUpdateProject, type Project } from '../hooks/useProjects';
 import {
-    CATEGORY_LABEL, COST_CATEGORIES, COST_STATUS_LABEL, useCreateProjectCost, useDeleteProjectCost, useProjectCosts,
-    useUpdateProjectCost, type CostInput, type CostStatus, type ProjectCost,
+    CATEGORY_LABEL, COST_STATUS_LABEL, useCostSignoffLimit, useDeleteProjectCost, useProjectCosts,
+    useUpdateProjectCost, type CostStatus, type ProjectCost,
 } from '../hooks/useProjectCosts';
 import { summariseCosts } from '../utils/costs';
+import CostDialog, { CostApprovalBadge } from './CostDialog';
 
 const card = 'rounded-[14px] border border-line bg-surface dark:border-slate-800 dark:bg-slate-900';
 const primaryBtn = 'bg-ink text-white hover:bg-ink/90 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white';
 const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-progress';
 const fieldCls = 'h-11 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink outline-none placeholder:text-ink-muted focus:border-progress focus:ring-2 focus:ring-progress/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
-const today = () => new Date().toLocaleDateString('en-CA');
 
-type Filter = 'all' | CostStatus;
+type Filter = 'all' | CostStatus | 'pending';
 
-export default function ProjectCosts({ project, canManage }: { project: Project; canManage: boolean }) {
+/**
+ * `canManage`: may record and change any cost on the project. `canApprove`:
+ * may approve large costs, so theirs count straight away. `tasks`: the
+ * project's tasks, for recording a cost against one.
+ */
+export default function ProjectCosts({ project, canManage, canApprove, tasks }: {
+    project: Project; canManage: boolean; canApprove: boolean; tasks: { id: string; title: string }[];
+}) {
     const { data: costs = [], isLoading } = useProjectCosts(project.id);
+    const { data: limit = null } = useCostSignoffLimit();
     const remove = useDeleteProjectCost(project.id);
     const update = useUpdateProjectCost(project.id);
     const [filter, setFilter] = useState<Filter>('all');
@@ -33,12 +38,16 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
     const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
     const s = useMemo(() => summariseCosts(project, costs), [project, costs]);
-    const shown = filter === 'all' ? costs : costs.filter(c => c.status === filter);
+    const shown = filter === 'all' ? costs
+        : filter === 'pending' ? costs.filter(c => c.approval_status === 'pending')
+            : costs.filter(c => c.status === filter);
+    const sentBack = costs.filter(c => c.approval_status === 'rejected').length;
 
-    // Largest category first; each shows spent and committed.
+    // Largest category first; each shows spent and committed. Only costs that count.
     const byCategory = useMemo(() => {
         const m = new Map<string, { spent: number; committed: number }>();
         for (const c of costs) {
+            if (c.approval_status !== 'approved') continue;
             const row = m.get(c.category) ?? { spent: 0, committed: 0 };
             row[c.status] += c.amount;
             m.set(c.category, row);
@@ -59,7 +68,9 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
     });
     const exportCsv = () => void downloadCsv(`costs-${project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}`, costs.map(c => ({
         Date: day(c.incurred_on), Item: c.title, Category: CATEGORY_LABEL[c.category], Status: COST_STATUS_LABEL[c.status],
-        'Amount (GHS)': c.amount, Supplier: c.supplier ?? '', Reference: c.reference ?? '', 'Recorded by': c.creator?.name ?? '',
+        'Amount (GHS)': c.amount, Supplier: c.supplier ?? '', Reference: c.reference ?? '', Task: c.task?.title ?? '',
+        'Recorded by': c.creator?.name ?? '',
+        'Sign-off': c.approval_status === 'pending' ? 'Waiting' : c.approval_status === 'rejected' ? 'Sent back' : '',
     })), 'projects');
 
     return (
@@ -90,6 +101,17 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
                     </div>
                 )}
 
+                {(s.awaitingCount > 0 || sentBack > 0) && (
+                    <p className={cn('mt-4 text-[13px]', tx.muted)}>
+                        {s.awaitingCount > 0 && <>
+                            <span className={cn('font-semibold tabular-nums', tx.ink)}>{formatCurrency(s.awaiting)}</span> in{' '}
+                            {s.awaitingCount === 1 ? 'one large cost is' : `${s.awaitingCount} large costs are`} waiting for sign-off and not counted yet.{' '}
+                            {canApprove && <Link to="/approvals" className={cn('font-medium underline underline-offset-2', tx.ink, focusRing)}>Review in Approvals</Link>}
+                        </>}
+                        {sentBack > 0 && <> {sentBack === 1 ? 'One cost was' : `${sentBack} costs were`} sent back and {sentBack === 1 ? 'isn’t' : 'aren’t'} counted.</>}
+                    </p>
+                )}
+
                 <p className={cn('mt-4 border-t border-line pt-4 text-[13px] dark:border-slate-800', tx.muted)}>
                     {s.forecastMargin === null ? (
                         s.contract === 0 ? 'Set a contract value to see the margin.' : 'Set a budget or record a cost to see the expected margin.'
@@ -114,7 +136,9 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
                         <div>
                             <h2 id="cost-entries" className={cn('text-[15px] font-semibold', tx.ink)}>Costs</h2>
                             <p className={cn('text-[13px]', tx.muted)}>
-                                {canManage ? 'Everything that goes into this project, as it is ordered and paid.' : 'Admins, project leads and the project owner record costs.'}
+                                {canManage
+                                    ? `Everything that goes into this project, as it is ordered and paid.${limit !== null ? ` Costs above ${formatCurrencyCompact(limit)} need sign-off before they count.` : ''}`
+                                    : 'People assigned to a task record its costs from the task.'}
                             </p>
                         </div>
                         <div className="flex gap-2">
@@ -133,13 +157,13 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
 
                     {costs.length > 0 && (
                         <div className="flex gap-1 px-5 pt-4" role="group" aria-label="Show costs">
-                            {(['all', 'spent', 'committed'] as Filter[]).map(f => {
-                                const n = f === 'all' ? costs.length : costs.filter(c => c.status === f).length;
+                            {(['all', 'spent', 'committed', ...(s.awaitingCount > 0 ? ['pending'] : [])] as Filter[]).map(f => {
+                                const n = f === 'all' ? costs.length : f === 'pending' ? s.awaitingCount : costs.filter(c => c.status === f).length;
                                 return (
                                     <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
                                         className={cn('rounded-[7px] px-2.5 py-1 text-[12.5px] font-medium', focusRing,
                                             filter === f ? primaryBtn : cn(tx.muted, 'hover:bg-paper dark:hover:bg-slate-800'))}>
-                                        {f === 'all' ? 'All' : COST_STATUS_LABEL[f]} <span className="tabular-nums opacity-70">{n}</span>
+                                        {f === 'all' ? 'All' : f === 'pending' ? 'Waiting for sign-off' : COST_STATUS_LABEL[f]} <span className="tabular-nums opacity-70">{n}</span>
                                     </button>
                                 );
                             })}
@@ -161,7 +185,7 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
                             )}
                         </div>
                     ) : shown.length === 0 ? (
-                        <p className={cn('p-5 text-[13px]', tx.muted)}>No {filter} costs.</p>
+                        <p className={cn('p-5 text-[13px]', tx.muted)}>No {filter === 'pending' ? 'costs waiting for sign-off' : `${filter} costs`}.</p>
                     ) : (
                         <ul className="mt-2 divide-y divide-line dark:divide-slate-800">
                             {shown.map(c => (
@@ -173,9 +197,19 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
                                                 {[CATEGORY_LABEL[c.category], c.supplier, c.reference && `Ref ${c.reference}`, formatDate(c.incurred_on), c.creator?.name && `by ${c.creator.name}`]
                                                     .filter(Boolean).join(' · ')}
                                             </p>
+                                            {c.task_id && (
+                                                <p className={cn('mt-0.5 text-[12.5px]', tx.muted)}>For task: <span className={tx.ink}>{c.task?.title ?? 'a task you can’t see'}</span></p>
+                                            )}
+                                            {c.approval_status === 'rejected' && c.decision_note && (
+                                                <p className={cn('mt-0.5 text-[12.5px]', tx.muted)}>Sent back: “{c.decision_note}”</p>
+                                            )}
                                         </div>
                                         <div className="text-right">
-                                            <p className={cn('text-[14px] font-semibold tabular-nums', tx.ink)}>{formatCurrency(c.amount)}</p>
+                                            <p className={cn('text-[14px] font-semibold tabular-nums', c.approval_status === 'approved' ? tx.ink : cn(tx.muted, 'line-through decoration-1'))}
+                                                title={c.approval_status === 'approved' ? undefined : 'Not counted until approved'}>
+                                                {formatCurrency(c.amount)}
+                                            </p>
+                                            <CostApprovalBadge status={c.approval_status} />
                                             {c.status === 'committed' && (
                                                 <span className={cn('mt-1 inline-block rounded-[6px] border border-line px-1.5 py-0.5 text-[11.5px] font-medium dark:border-slate-700', tx.muted)}>
                                                     Committed
@@ -241,7 +275,8 @@ export default function ProjectCosts({ project, canManage }: { project: Project;
                 </section>
             </div>
 
-            <CostDialog projectId={project.id} cost={editing === 'new' ? null : editing} open={editing !== null} onClose={() => setEditing(null)} />
+            <CostDialog projectId={project.id} cost={editing === 'new' ? null : editing} open={editing !== null} onClose={() => setEditing(null)}
+                tasks={tasks} signoffLimit={canApprove ? null : limit} />
         </div>
     );
 }
@@ -346,126 +381,6 @@ function BudgetFigure({ project, canEdit }: { project: Project; canEdit: boolean
             ) : project.baserow_id ? (
                 <dd className={cn('mt-0.5 text-[12.5px]', tx.muted)}>From Baserow</dd>
             ) : null}
-        </div>
-    );
-}
-
-// --- Add or edit a cost ---
-
-const costSchema = z.object({
-    title: z.string().trim().min(1, 'Say what the cost is for, for example "Cement, 200 bags".').max(200, 'Keep it under 200 characters.'),
-    amount: z.number({ error: 'Enter the amount in cedis, for example 12500.' }).positive('The amount must be more than zero.'),
-    category: z.enum(COST_CATEGORIES.map(c => c.value) as [string, ...string[]]),
-    status: z.enum(['spent', 'committed']),
-    incurred_on: z.string().min(1, 'Choose the date.'),
-    supplier: z.string().max(200).optional(),
-    reference: z.string().max(100).optional(),
-});
-type CostForm = z.infer<typeof costSchema>;
-
-function CostDialog({ projectId, cost, open, onClose }: { projectId: string; cost: ProjectCost | null; open: boolean; onClose: () => void }) {
-    const create = useCreateProjectCost(projectId);
-    const update = useUpdateProjectCost(projectId);
-    const [saveError, setSaveError] = useState<string | null>(null);
-    const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<CostForm>({ resolver: zodResolver(costSchema) });
-
-    // Fill the form each time it opens: blank for a new cost, the entry's values when editing.
-    useEffect(() => {
-        if (!open) return;
-        reset(cost
-            ? { title: cost.title, amount: cost.amount, category: cost.category, status: cost.status, incurred_on: cost.incurred_on, supplier: cost.supplier ?? '', reference: cost.reference ?? '' }
-            : { title: '', amount: undefined as unknown as number, category: 'materials', status: 'spent', incurred_on: today(), supplier: '', reference: '' });
-    }, [open, cost, reset]);
-
-    const close = () => { setSaveError(null); onClose(); };
-
-    const onSubmit = async (data: CostForm) => {
-        setSaveError(null);
-        const input: CostInput = {
-            ...data,
-            category: data.category as CostInput['category'],
-            supplier: data.supplier?.trim() || null,
-            reference: data.reference?.trim() || null,
-        };
-        try {
-            if (cost) await update.mutateAsync({ id: cost.id, ...input });
-            else await create.mutateAsync(input);
-            toast.success(cost ? 'Cost updated' : 'Cost added');
-            close();
-        } catch (e) {
-            setSaveError(e instanceof Error ? e.message : 'The cost could not be saved. Try again.');
-        }
-    };
-
-    return (
-        <DialogShell open={open} onClose={close} title={cost ? 'Edit cost' : 'Add cost'} description="Fields marked * are required." className="max-w-xl">
-            <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5 p-6">
-                <div className="grid gap-5 md:grid-cols-2">
-                    <Field id="cost-title" label="What it's for" required error={errors.title?.message} className="md:col-span-2">
-                        <input id="cost-title" {...register('title')} placeholder="e.g. Cement, 200 bags" aria-invalid={!!errors.title} className={fieldCls} />
-                    </Field>
-                    <Field id="cost-amount" label="Amount (GHS)" required error={errors.amount?.message}>
-                        <input id="cost-amount" type="number" inputMode="decimal" min={0} step="0.01" {...register('amount', { valueAsNumber: true })} aria-invalid={!!errors.amount} className={fieldCls} />
-                    </Field>
-                    <Field id="cost-category" label="Category" required>
-                        <select id="cost-category" {...register('category')} className={fieldCls}>
-                            {COST_CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-                        </select>
-                    </Field>
-                    <fieldset className="space-y-1.5 md:col-span-2">
-                        <legend className="block text-sm font-semibold text-ink dark:text-slate-100">Status</legend>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                            {([['spent', 'Spent', 'Paid or invoiced. Counts towards actual cost.'], ['committed', 'Committed', 'Ordered or agreed, not yet spent.']] as const).map(([v, label, hint]) => (
-                                <label key={v} className="flex cursor-pointer gap-2.5 rounded-[8px] border border-line p-3 has-[:checked]:border-ink dark:border-slate-700 dark:has-[:checked]:border-slate-300">
-                                    <input type="radio" value={v} {...register('status')} className="mt-0.5 accent-current" />
-                                    <span>
-                                        <span className={cn('block text-[13.5px] font-medium', tx.ink)}>{label}</span>
-                                        <span className={cn('block text-[12.5px]', tx.muted)}>{hint}</span>
-                                    </span>
-                                </label>
-                            ))}
-                        </div>
-                    </fieldset>
-                    <Field id="cost-date" label="Date" required error={errors.incurred_on?.message}>
-                        <input id="cost-date" type="date" {...register('incurred_on')} className={fieldCls} />
-                    </Field>
-                    <Field id="cost-supplier" label="Supplier" hint="Optional.">
-                        <input id="cost-supplier" {...register('supplier')} placeholder="e.g. Ghacem" aria-describedby="cost-supplier-hint" className={fieldCls} />
-                    </Field>
-                    <Field id="cost-ref" label="Invoice or PO number" hint="Optional." className="md:col-span-2">
-                        <input id="cost-ref" {...register('reference')} aria-describedby="cost-ref-hint" className={fieldCls} />
-                    </Field>
-                </div>
-
-                {saveError && (
-                    <div role="alert" className="flex items-start gap-2 rounded-[8px] border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
-                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {saveError}
-                    </div>
-                )}
-
-                <div className="flex justify-end gap-2 border-t border-line pt-5 dark:border-slate-800">
-                    <Button type="button" variant="outline" onClick={close}>Cancel</Button>
-                    <Button type="submit" disabled={isSubmitting} className={primaryBtn}>
-                        {isSubmitting ? 'Saving…' : cost ? 'Save changes' : 'Add cost'}
-                    </Button>
-                </div>
-            </form>
-        </DialogShell>
-    );
-}
-
-function Field({ id, label, required, hint, error, className, children }: {
-    id: string; label: string; required?: boolean; hint?: string; error?: string; className?: string; children: React.ReactNode;
-}) {
-    return (
-        <div className={cn('space-y-1.5', className)}>
-            <label htmlFor={id} className="block text-sm font-semibold text-ink dark:text-slate-100">
-                {label}{required && <span className="text-blocked dark:text-red-300" aria-hidden> *</span>}
-                {required && <span className="sr-only"> (required)</span>}
-            </label>
-            {hint && <p id={`${id}-hint`} className="text-[12.5px] text-ink-muted dark:text-slate-400">{hint}</p>}
-            {children}
-            {error && <p id={`${id}-error`} className="text-[12.5px] font-medium text-blocked dark:text-red-300">{error}</p>}
         </div>
     );
 }

@@ -30,12 +30,15 @@ export function useProjectReadiness(projectId: string, enabled = true) {
                 supabase.from('project_money').select('contract_value, budget, actual_cost').eq('project_id', projectId).maybeSingle(),
                 supabase.from('tasks').select('title, stage').eq('project_id', projectId).is('archived_at', null),
                 supabase.from('milestones').select('status').eq('project_id', projectId),
-                supabase.from('project_costs').select('amount, status').eq('project_id', projectId),
+                supabase.from('project_costs').select('amount, status, approval_status').eq('project_id', projectId),
             ]);
             if (projectR.error) throw projectR.error;
             const tasks = (tasksR.data ?? []) as { title: string; stage: string }[];
             const ms = (msR.data ?? []) as { status: string }[];
-            const costs = (costsR.data ?? []).map(c => ({ amount: Number(c.amount), status: c.status as 'spent' | 'committed' }));
+            const costs = (costsR.data ?? []).map(c => ({
+                amount: Number(c.amount), status: c.status as 'spent' | 'committed',
+                approval_status: (c.approval_status ?? 'approved') as 'pending' | 'approved' | 'rejected',
+            }));
             const open = tasks.filter(t => t.stage !== 'completed');
             const blocked = open.filter(t => t.stage === 'blockers');
             const msOpen = ms.filter(m => m.status !== 'completed' && m.status !== 'cancelled').length;
@@ -48,6 +51,7 @@ export function useProjectReadiness(projectId: string, enabled = true) {
             const moneyGaps: string[] = [];
             if (money.committed > 0) moneyGaps.push(`${formatCurrencyCompact(money.committed)} of costs ordered but not yet marked spent`);
             if (money.overBudget) moneyGaps.push('Costs are over budget');
+            if (money.awaitingCount) moneyGaps.push(`${money.awaitingCount} ${money.awaitingCount === 1 ? 'large cost is' : 'large costs are'} waiting for sign-off (${formatCurrencyCompact(money.awaiting)})`);
 
             return {
                 tasks: { total: tasks.length, open: open.length, blocked: blocked.length, openTitles: [...blocked, ...open.filter(t => t.stage !== 'blockers')].map(t => t.title).slice(0, 5) },

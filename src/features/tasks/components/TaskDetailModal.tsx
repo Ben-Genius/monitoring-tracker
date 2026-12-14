@@ -19,6 +19,7 @@ import { useTaskMover, MoveMenu } from './TaskMover';
 import MentionField from '@/features/mentions/MentionField';
 import { renderMentions, useMentionPicks } from '@/features/mentions/mentions';
 import TaskLinks from './TaskLinks';
+import TaskCosts from './TaskCosts';
 
 interface TaskDetailModalProps {
     taskId: string | null;
@@ -402,6 +403,9 @@ export default function TaskDetailModal({ taskId, open, onClose, onOpenTask }: T
                                     </form>
                                 )}
                             </section>
+
+                            {/* 3b. Costs spent on it */}
+                            {task.project_id && <TaskCosts taskId={task.id} projectId={task.project_id} assigneeId={task.assignee_id ?? null} />}
 
                             {/* 4. Updates */}
                             <section className="space-y-3">
