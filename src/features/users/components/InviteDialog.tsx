@@ -165,7 +165,7 @@ export default function InviteDialog({ open, onClose, onCreated, companies, allo
                                         </>
                                         : managers.map(m => <option key={m.id} value={m.id}>{label(m)}</option>)}
                                 </select>
-                                <p id={`${ids.manager}-h`} className="text-[12.5px] text-ink-muted dark:text-slate-400">Their stalled work goes to this person first. Leave empty and it goes to the company's leads.</p>
+                                <p id={`${ids.manager}-h`} className="text-[12.5px] text-ink-muted dark:text-slate-400">Their stalled work goes to this person first. Leave empty and it goes to the leads of all the companies they work for.</p>
                             </div>
                         );
                     })()}

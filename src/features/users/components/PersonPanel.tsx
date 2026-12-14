@@ -260,7 +260,7 @@ function OtherCompanies({ person: p, companies, onChanged }: { person: Person; c
         <section aria-labelledby="pp-companies" className="rounded-[12px] border border-line p-4 dark:border-slate-800">
             <h3 id="pp-companies" className={cn('flex items-center gap-2 text-sm font-semibold', tx.ink)}><Building2 className="h-4 w-4" aria-hidden /> Also works for</h3>
             <p className={cn('mt-1 text-[12.5px]', tx.muted)}>
-                For shared services such as finance, cost control or supply chain. In each company ticked, {first} sees its projects, tasks and people and can be given its work, as {ROLES[p.role]?.label.toLowerCase() ?? 'their role'} allows.
+                For shared services such as finance, cost control or supply chain. In each company ticked, {first} sees its projects, tasks and people and can be given its work, as {ROLES[p.role]?.label.toLowerCase() ?? 'their role'} allows. Hand over any projects they own in a company before unticking it.
             </p>
             <fieldset className="mt-3 space-y-1.5" disabled={busy}>
                 <legend className="sr-only">Companies {first} also works for</legend>
@@ -327,7 +327,7 @@ function ReportingLine({ person: p, people, choices, onChanged }: { person: Pers
                         onChange={e => change(e.target.value)}
                         className="mt-1 h-10 w-full cursor-pointer rounded-[8px] border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-progress disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     >
-                        <option value="">No one set (their company's leads are told)</option>
+                        <option value="">No one set (all their companies' leads are told)</option>
                         {options.map(m => <option key={m.id} value={m.id}>{m.name} · {ROLES[m.role]?.label ?? m.role}{m.company_name && m.company_id !== p.company_id ? ` · ${m.company_name}` : ''}</option>)}
                     </select>
                 </label>
@@ -338,10 +338,10 @@ function ReportingLine({ person: p, people, choices, onChanged }: { person: Pers
             )}
             <p className={cn('mt-2 text-[12.5px]', tx.muted)}>
                 {manager?.role === 'executive'
-                    ? 'The executive follows their work through the morning brief; stalled tasks go to the company\'s leads.'
+                    ? 'The executive follows their work through the morning brief; stalled tasks go to the leads of all their companies.'
                     : manager
                         ? `When ${p.name.split(' ')[0]}'s work stalls, ${manager.name.split(' ')[0]} is told before anyone else.`
-                        : 'With no manager set, stalled work goes to every lead in their company.'}
+                        : 'With no manager set, stalled work goes to every lead in all their companies.'}
             </p>
             {saved && <p role="status" className={cn('mt-2 text-[13px] font-semibold', tx.ink)}>{saved}</p>}
             {error && <p role="alert" className="mt-2 text-[13px] font-semibold text-blocked dark:text-red-300">{error}</p>}

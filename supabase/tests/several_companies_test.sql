@@ -144,11 +144,39 @@ SELECT tests.check('Sam sees the Bravo project he is on', 'Bravo Job' = ANY (tes
 SELECT tests.check('…but not tasks that aren''t his', NOT ('Bravo survey' = ANY (tests.tasks())));
 RESET ROLE;
 
+-- ── Stalled work reaches every lead of a shared person ────────────────────
+-- Sam has no manager and works for Alpha (home) and Bravo (added). A quiet
+-- task in Bravo must reach both companies' leads, not just the one where the
+-- task sits.
+SELECT set_config('request.jwt.claims', '', true);
+INSERT INTO users (id, email, name, role, company_id)
+VALUES ('a0000000-0000-4000-8000-0000000000c1', 'clead@x.test', 'Charlie Lead', 'lead', 'c1000000-0000-4000-8000-00000000000c');
+INSERT INTO tasks (id, title, project_id, assignee_id, stage, priority, created_by, acknowledged_at, last_movement_at, created_at)
+VALUES ('e0000000-0000-4000-8000-0000000000c1', 'Shared quiet task', 'd0000000-0000-4000-8000-00000000000b',
+        'a0000000-0000-4000-8000-000000000051', 'in_progress', 'medium', 'a0000000-0000-4000-8000-0000000000ad',
+        '2026-06-01', '2026-06-01 09:00+00', '2026-06-01');
+SELECT public.run_escalations('2026-06-05 10:00+00');
+SELECT tests.check('a managerless shared person''s stalled work reaches Alpha''s lead',
+  EXISTS (SELECT 1 FROM notifications WHERE user_id = 'a0000000-0000-4000-8000-0000000000f1'
+            AND title = 'Gone quiet (4 days): Shared quiet task'));
+SELECT tests.check('…and Bravo''s lead',
+  EXISTS (SELECT 1 FROM notifications WHERE user_id = 'a0000000-0000-4000-8000-0000000000b1'
+            AND title = 'Gone quiet (4 days): Shared quiet task'));
+SELECT tests.check('…but not a lead in a company they do not work for',
+  NOT EXISTS (SELECT 1 FROM notifications WHERE user_id = 'a0000000-0000-4000-8000-0000000000c1'));
+
 -- ── Taking a company away; moving home ────────────────────────────────────
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-0000000000ad');
 SET LOCAL ROLE authenticated;
-SELECT set_user_companies('a0000000-0000-4000-8000-0000000000f1', '{}');
+SELECT tests.refused('a company with projects they own cannot be removed yet',
+  $$SELECT set_user_companies('a0000000-0000-4000-8000-0000000000f1', '{}'::uuid[])$$);
+SELECT tests.check('…and they still work for Bravo',
+  tests.extras('a0000000-0000-4000-8000-0000000000f1') = ARRAY['Bravo']);
+UPDATE projects SET engineer_id = 'a0000000-0000-4000-8000-0000000000b1' WHERE id = 'd0000000-0000-4000-8000-00000000000b';
+UPDATE projects SET engineer_id = 'a0000000-0000-4000-8000-0000000000f1', status = 'completed' WHERE id = 'd0000000-0000-4000-8000-0000000000b9';
+SELECT tests.check('handing the live project over allows the company to be removed',
+  set_user_companies('a0000000-0000-4000-8000-0000000000f1', '{}') = 1);
 SELECT tests.check('removing Bravo is recorded',
   EXISTS (SELECT 1 FROM audit_log WHERE entity_id = 'a0000000-0000-4000-8000-0000000000f1' AND summary = 'No longer works for Bravo'));
 RESET ROLE;
