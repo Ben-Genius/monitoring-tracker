@@ -36,6 +36,8 @@ export interface Person {
     role: Role;
     company_id: string | null;
     company_name: string | null;
+    /** Other companies they also work for (shared services), added by an admin. */
+    other_companies: { id: string; name: string }[];
     /** Who they report to; null when no one is set. */
     manager_id: string | null;
     created_at: string | null;
@@ -79,23 +81,23 @@ export function usePeople({ companyId, enabled = true }: Options) {
             // than losing the whole page.
             const peopleQueries = (withManager: boolean) => {
                 const m = withManager ? ' manager_id,' : '';
-                let usersQ = supabase.from('users').select(`id, name, email, role, company_id,${m} created_at, company:companies(name)`).order('name');
+                const usersQ = supabase.from('users').select(`id, name, email, role, company_id,${m} created_at, company:companies(name)`).order('name');
                 let invitesQ = supabase.from('pending_invites').select(`id, name, email, role, token, company_id,${m} created_at, expires_at, last_sent_at, send_count, invited_by, company:companies(name)`).eq('used', false).order('created_at', { ascending: false });
-                if (companyId) {
-                    usersQ = usersQ.eq('company_id', companyId);
-                    invitesQ = invitesQ.eq('company_id', companyId);
-                }
+                // People are narrowed to the company below, so those who also work there are kept.
+                if (companyId) invitesQ = invitesQ.eq('company_id', companyId);
                 return Promise.all([usersQ, invitesQ]);
             };
             const missingColumn = (e: { code?: string } | null) => e?.code === '42703';
             const since = new Date(Date.now() - 90 * DAY).toISOString();
 
-            const [[firstUsersR, firstInvitesR], companiesR, tasksR, auditR, accessR] = await Promise.all([
+            const [[firstUsersR, firstInvitesR], companiesR, tasksR, auditR, accessR, extraR] = await Promise.all([
                 peopleQueries(true),
                 supabase.from('companies').select('id, name').order('name'),
                 supabase.from('tasks').select('assignee_id, stage, due_date, completed_at, project:projects(company_id), company_id').is('archived_at', null),
                 supabase.from('audit_log').select('user_id, summary, created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(4000),
                 supabase.rpc('people_access'),
+                // Missing before the migration is applied: then nobody has other companies.
+                supabase.from('user_companies').select('user_id, company_id'),
             ]);
             const reportingLinesAvailable = !missingColumn(firstUsersR.error) && !missingColumn(firstInvitesR.error);
             const [usersR, invitesR] = reportingLinesAvailable ? [firstUsersR, firstInvitesR] : await peopleQueries(false);
@@ -103,7 +105,13 @@ export function usePeople({ companyId, enabled = true }: Options) {
             if (invitesR.error) throw invitesR.error;
 
             type Row = { id: string; name: string; email: string; role: Role; company_id: string | null; manager_id: string | null; created_at: string | null; company: { name: string } | null };
-            const users = (usersR.data ?? []) as unknown as Row[];
+            const companyName = new Map(((companiesR.data ?? []) as { id: string; name: string }[]).map(c => [c.id, c.name]));
+            const others = new Map<string, string[]>();
+            for (const r of (extraR.error ? [] : extraR.data ?? []) as { user_id: string; company_id: string }[]) {
+                others.set(r.user_id, [...(others.get(r.user_id) ?? []), r.company_id]);
+            }
+            const users = ((usersR.data ?? []) as unknown as Row[])
+                .filter(u => !companyId || u.company_id === companyId || others.get(u.id)?.includes(companyId));
             const byId = new Map(users.map(u => [u.id, u]));
             const now = Date.now();
 
@@ -170,6 +178,9 @@ export function usePeople({ companyId, enabled = true }: Options) {
                 return {
                     id: u.id, name: u.name, email: u.email, role: u.role, company_id: u.company_id, manager_id: u.manager_id ?? null,
                     company_name: u.company?.name ?? null, created_at: u.created_at,
+                    other_companies: (others.get(u.id) ?? []).filter(c => c !== u.company_id)
+                        .map(c => ({ id: c, name: companyName.get(c) ?? 'Another company' }))
+                        .sort((x, y) => x.name.localeCompare(y.name)),
                     open: l.open, blocked: l.blocked, overdue: l.overdue, doneLast30: l.done,
                     lastActivity: acts[0]?.created_at ?? null, activity: acts,
                     access: state, lastSignIn: a?.last_sign_in_at ?? null, deactivatedAt: a?.deactivated_at ?? null, invite,
@@ -236,6 +247,15 @@ function managerMessage(msg: string) {
 }
 
 /** Sets or clears who someone reports to. The database enforces who may do this. */
+/** Admins: the other companies someone works for (the whole list). */
+export async function setUserCompanies(userId: string, companyIds: string[]) {
+    const { error } = await supabase.rpc('set_user_companies', { p_user: userId, p_companies: companyIds });
+    if (error) {
+        const msg = error.message ?? '';
+        throw new Error(/fetch|network|failed to/i.test(msg) ? 'Commit could not reach the server, so nothing changed. Try again.' : msg);
+    }
+}
+
 export async function setManager(userId: string, managerId: string | null) {
     const { error } = await supabase.rpc('set_manager', { p_user: userId, p_manager: managerId });
     if (error) {

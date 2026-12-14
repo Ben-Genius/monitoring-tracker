@@ -8,7 +8,7 @@ import { useCompanies, useOnlyCompany } from '@/features/projects/hooks/useProje
 import { useCompanyStore } from '@/hooks/useCompanyStore';
 import { DEFAULT_BRAND_COLOR, cn } from '@/lib/utils';
 import { CompanyMark } from '@/components/ui/company-mark';
-import { canViewAllCompanies } from '@/lib/permissions';
+import { canViewAllCompanies, companiesOf } from '@/lib/permissions';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -35,13 +35,19 @@ export default function Header({ onMenuClick }: HeaderProps) {
         if (only && selectedCompanyId !== only.id) setSelectedCompanyId(only.id);
     }, [only, selectedCompanyId, setSelectedCompanyId]);
 
+    // Everyone else stays within the companies they work for: their home
+    // company, plus any others an admin added (shared services).
+    const mine = companiesOf(user);
+    const several = mine.length > 1;
     useEffect(() => {
-        if (user && !canViewAllCompanies(user) && selectedCompanyId !== user.company_id) {
-            setSelectedCompanyId(user.company_id);
-        }
-    }, [user, selectedCompanyId, setSelectedCompanyId]);
+        if (!user || canViewAllCompanies(user)) return;
+        const allowed = selectedCompanyId === 'all' ? several : mine.includes(selectedCompanyId);
+        if (!allowed) setSelectedCompanyId(user.company_id);
+    }, [user, mine, several, selectedCompanyId, setSelectedCompanyId]);
 
-    const canSwitch = canViewAllCompanies(user) && companies.length > 1;
+    // The companies list is already limited to the ones this person can see.
+    const canSwitch = (canViewAllCompanies(user) || several) && companies.length > 1;
+    const allLabel = canViewAllCompanies(user) ? 'All companies' : 'All my companies';
     const current = selectedCompanyId === 'all' ? null : companies.find(c => c.id === selectedCompanyId);
     const mark = current
         ? <CompanyMark name={current.name} logoPath={current.logo_path} size="xs" />
@@ -68,7 +74,7 @@ export default function Header({ onMenuClick }: HeaderProps) {
                         >
                             {mark}
                             <span className="truncate max-w-[9rem] sm:max-w-[14rem]">
-                                {current ? current.name : 'All companies'}
+                                {current ? current.name : allLabel}
                             </span>
                             <ChevronDown className="-me-1 ms-1 h-4 w-4 shrink-0 text-ink-faint opacity-70" aria-hidden="true" />
                         </button>
@@ -87,7 +93,7 @@ export default function Header({ onMenuClick }: HeaderProps) {
                         >
                             <div className="flex items-center gap-2.5">
                                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: DEFAULT_BRAND_COLOR }} />
-                                <span>All companies</span>
+                                <span>{allLabel}</span>
                             </div>
                             {selectedCompanyId === 'all' && (
                                 <CheckIcon className="h-4 w-4 text-ink shrink-0 ml-2" />

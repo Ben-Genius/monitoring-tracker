@@ -20,7 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useProjects, useCompanies, type Project } from '@/features/projects/hooks/useProjects';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
-import { canViewAllCompanies } from '@/lib/permissions';
+import { canViewAllCompanies, worksFor } from '@/lib/permissions';
 import { useCan } from '@/hooks/usePermissions';
 import CreateProjectModal from '@/features/projects/components/CreateProjectModal';
 import ProjectCard from '@/features/projects/components/ProjectCard';
@@ -119,8 +119,8 @@ export default function ProjectsPage() {
     // Money shows only where this person may see it (Roles and permissions).
     const seesAllMoney = can('money.view');
     const allRows = useMemo(
-        () => (projects ?? []).filter(p => canSeeAll || p.company_id === user?.company_id).map(p => toProjectRow(p, can('money.view', p))),
-        [projects, canSeeAll, user?.company_id, can]
+        () => (projects ?? []).filter(p => canSeeAll || worksFor(user, p.company_id)).map(p => toProjectRow(p, can('money.view', p))),
+        [projects, canSeeAll, user, can]
     );
     const sortOptions = seesAllMoney ? SORT_OPTIONS : SORT_OPTIONS.filter(o => o.field !== 'contract_value' && o.field !== 'budget_used');
     const isMine = (r: typeof allRows[number]) => !!user && (r.engineer_id === user.id || !!r.members?.some(m => m.user_id === user.id));

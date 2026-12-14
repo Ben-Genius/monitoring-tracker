@@ -78,11 +78,11 @@ export function useOpenTasksFor(projectId: string, userId: string | null | undef
     });
 }
 
-/** Active people in the project's company who can own it or join its team. */
+/** Active people who work in the project's company (home or shared services) and can own it or join its team. */
 export function useProjectCandidates(companyId: string | undefined) {
     const { data: people = [] } = useUsers(companyId);
     return useMemo(
-        () => people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_id === companyId),
+        () => people.filter(p => !p.deactivated_at && p.role !== 'executive' && !!companyId && p.company_ids.includes(companyId)),
         [people, companyId],
     );
 }

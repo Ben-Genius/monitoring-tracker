@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { Link } from 'react-router-dom';
-import { Ban, Check, Copy, KeyRound, ListChecks, Mail, MessageSquareText, Network, RotateCcw, UserPlus } from 'lucide-react';
+import { Ban, Building2, Check, Copy, KeyRound, ListChecks, Mail, MessageSquareText, Network, RotateCcw, UserPlus } from 'lucide-react';
 import { DialogShell } from '@/components/ui/dialog-shell';
 import { cn, getCompanyTheme } from '@/lib/utils';
 import { tx } from '@/features/dashboard/components/tokens';
-import { inviteLink, setManager, setUserAccess, type Person } from '../hooks/usePeople';
+import { inviteLink, setManager, setUserAccess, setUserCompanies, type Person } from '../hooks/usePeople';
 import { ACCESS, ROLES, ago, expiry, initials, inviteMessage } from '../utils/people';
 
 interface Props {
@@ -23,6 +23,10 @@ interface Props {
     /** People this viewer may pick as the manager; empty when they cannot change it. */
     managerChoices: Person[];
     onManagerChanged: () => void;
+    /** The organisation's companies, and whether this viewer (an admin) may choose which ones someone works for. */
+    companies: { id: string; name: string }[];
+    canChooseCompanies: boolean;
+    onCompaniesChanged: () => void;
 }
 
 /** Live projects someone owns or is on the team of, so deactivating them doesn't strand a project. */
@@ -44,7 +48,7 @@ function useProjectsHeldBy(userId: string | undefined, enabled: boolean) {
     });
 }
 
-export default function PersonPanel({ person: p, onClose, onInvite, canInvite, isSelf, canManageAccess, onAccessChanged, people, managerChoices, onManagerChanged }: Props) {
+export default function PersonPanel({ person: p, onClose, onInvite, canInvite, isSelf, canManageAccess, onAccessChanged, people, managerChoices, onManagerChanged, companies, canChooseCompanies, onCompaniesChanged }: Props) {
     const [copied, setCopied] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -89,8 +93,15 @@ export default function PersonPanel({ person: p, onClose, onInvite, canInvite, i
                             {p.company_name && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: getCompanyTheme(p.company_name).primary }} aria-hidden />}
                             {p.company_name ?? 'No company'}
                         </p>
+                        {p.other_companies.length > 0 && (
+                            <p className={cn('text-[12.5px]', tx.muted)}>Also works for {p.other_companies.map(c => c.name).join(', ')}</p>
+                        )}
                     </div>
                 </div>
+
+                {canChooseCompanies && (p.role === 'lead' || p.role === 'employee') && companies.length > 1 && (
+                    <OtherCompanies person={p} companies={companies} onChanged={onCompaniesChanged} />
+                )}
 
                 <ReportingLine person={p} people={people} choices={managerChoices} onChanged={onManagerChanged} />
 
@@ -213,6 +224,68 @@ export default function PersonPanel({ person: p, onClose, onInvite, canInvite, i
                 </a>
             </div>
         </DialogShell>
+    );
+}
+
+/**
+ * The other companies someone works for, for shared services (finance, cost
+ * control, supply chain…). They then work in each exactly as in their home
+ * company: its projects, tasks and people, with their own role's permissions.
+ */
+function OtherCompanies({ person: p, companies, onChanged }: { person: Person; companies: { id: string; name: string }[]; onChanged: () => void }) {
+    const saved = p.other_companies.map(c => c.id);
+    const [picked, setPicked] = useState<string[]>(saved);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [done, setDone] = useState<string | null>(null);
+    const choices = companies.filter(c => c.id !== p.company_id);
+    const changed = picked.length !== saved.length || picked.some(id => !saved.includes(id));
+    const first = p.name.split(' ')[0];
+
+    const save = async () => {
+        setBusy(true); setError(null); setDone(null);
+        try {
+            await setUserCompanies(p.id, picked);
+            const names = choices.filter(c => picked.includes(c.id)).map(c => c.name);
+            setDone(names.length ? `${first} now also works for ${names.join(', ')}.` : `${first} works for ${p.company_name ?? 'their own company'} only.`);
+            onChanged();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'The companies could not be saved.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <section aria-labelledby="pp-companies" className="rounded-[12px] border border-line p-4 dark:border-slate-800">
+            <h3 id="pp-companies" className={cn('flex items-center gap-2 text-sm font-semibold', tx.ink)}><Building2 className="h-4 w-4" aria-hidden /> Also works for</h3>
+            <p className={cn('mt-1 text-[12.5px]', tx.muted)}>
+                For shared services such as finance, cost control or supply chain. In each company ticked, {first} sees its projects, tasks and people and can be given its work, as {ROLES[p.role]?.label.toLowerCase() ?? 'their role'} allows.
+            </p>
+            <fieldset className="mt-3 space-y-1.5" disabled={busy}>
+                <legend className="sr-only">Companies {first} also works for</legend>
+                {choices.map(c => (
+                    <label key={c.id} className={cn('flex cursor-pointer items-center gap-2.5 text-[13.5px]', tx.ink)}>
+                        <input type="checkbox" checked={picked.includes(c.id)} className="h-4 w-4 accent-ink dark:accent-slate-100"
+                            onChange={e => setPicked(x => e.target.checked ? [...x, c.id] : x.filter(id => id !== c.id))} />
+                        {c.name}
+                    </label>
+                ))}
+            </fieldset>
+            {changed && (
+                <div className="mt-3 flex gap-2">
+                    <button type="button" onClick={save} disabled={busy}
+                        className="h-9 rounded-[8px] bg-ink px-3 text-[13px] font-semibold text-white hover:bg-ink/90 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900">
+                        {busy ? 'Saving…' : 'Save'}
+                    </button>
+                    <button type="button" onClick={() => setPicked(saved)} disabled={busy} className={cn('h-9 rounded-[8px] px-3 text-[13px] font-medium hover:bg-paper dark:hover:bg-slate-800', tx.muted)}>
+                        Cancel
+                    </button>
+                </div>
+            )}
+            {done && <p role="status" className={cn('mt-2 text-[13px] font-semibold', tx.ink)}>{done}</p>}
+            {error && <p role="alert" className="mt-2 text-[13px] font-semibold text-blocked dark:text-red-300">{error}</p>}
+        </section>
     );
 }
 

@@ -18,6 +18,17 @@ export function canViewAllCompanies(user: Actor): boolean {
     return !!user && GLOBAL_VIEW.includes(user.role);
 }
 
+/** The companies someone works for: their home company and any added by an admin. */
+export function companiesOf(user: { company_id?: string | null; company_ids?: string[] } | null | undefined): string[] {
+    if (!user) return [];
+    return user.company_ids?.length ? user.company_ids : user.company_id ? [user.company_id] : [];
+}
+
+/** Do they work in this company? Mirrors private.works_for() in the database. */
+export function worksFor(user: { company_id?: string | null; company_ids?: string[] } | null | undefined, companyId: string | null | undefined): boolean {
+    return !!companyId && companiesOf(user).includes(companyId);
+}
+
 /** Creates and chases commitments on someone else's behalf. */
 export function canCoordinate(user: Actor): boolean {
     return user?.role === 'admin' || user?.role === 'pa';

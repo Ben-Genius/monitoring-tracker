@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { cn, getCompanyTheme } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
-import { MANAGER_ROLES, canAdminister, canSetManager, canViewAllCompanies, type Role } from '@/lib/permissions';
+import { MANAGER_ROLES, canAdminister, canSetManager, canViewAllCompanies, companiesOf, worksFor, type Role } from '@/lib/permissions';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardHeader } from '@/features/dashboard/components/primitives';
 import { tx } from '@/features/dashboard/components/tokens';
@@ -26,8 +26,12 @@ export default function UserManagementPage() {
     const { selectedCompanyId } = useCompanyStore();
     const isAdmin = canAdminister(user);
     const seesAll = canViewAllCompanies(user);
-    // Leads see only their own company; everyone else follows the header's company switch.
-    const scopeId = seesAll ? (selectedCompanyId === 'all' ? null : selectedCompanyId) : user?.company_id ?? null;
+    const qc = useQueryClient();
+    // Everyone follows the header's company switch; leads only within the companies they work for
+    // ("all" for someone in several means all of theirs, which the database already limits).
+    const scopeId = seesAll || (worksFor(user, selectedCompanyId) || (selectedCompanyId === 'all' && companiesOf(user).length > 1))
+        ? (selectedCompanyId === 'all' ? null : selectedCompanyId)
+        : user?.company_id ?? null;
     const { data, isLoading, error, refetch } = usePeople({ companyId: scopeId, enabled: !!user });
 
     const [q, setQ] = useState('');
@@ -188,6 +192,9 @@ export default function UserManagementPage() {
                 people={people}
                 managerChoices={managerChoicesFor(opened)}
                 onManagerChanged={() => refetch()}
+                companies={data?.companies ?? []}
+                canChooseCompanies={isAdmin}
+                onCompaniesChanged={() => { refetch(); qc.invalidateQueries({ queryKey: ['users'] }); }}
             />
             <InviteDialog
                 open={invite.open}
@@ -235,8 +242,10 @@ function PersonRow({ p, managerName, isSelf, showCompany, maxOpen, onOpen, onInv
                 <p className={cn('text-[13px] font-medium', tx.ink)} title={role.summary}>{role.label}</p>
                 {managerName && <p className={cn('truncate text-[12px]', tx.muted)}>Reports to {managerName}</p>}
             </div>
-            <p className={cn('col-start-1 hidden min-w-0 items-center gap-1.5 truncate text-[13px] lg:col-start-auto lg:flex', tx.ink)}>
+            <p className={cn('col-start-1 hidden min-w-0 items-center gap-1.5 truncate text-[13px] lg:col-start-auto lg:flex', tx.ink)}
+                title={p.other_companies.length ? `Also works for ${p.other_companies.map(c => c.name).join(', ')}` : undefined}>
                 {p.company_name ? (<>{showCompany && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: getCompanyTheme(p.company_name).primary }} aria-hidden />}{p.company_name}</>) : <span className={tx.muted}>No company</span>}
+                {p.other_companies.length > 0 && <span className={cn('shrink-0 text-[12px]', tx.muted)}>+{p.other_companies.length} more</span>}
             </p>
             <div className="col-start-1 min-w-0 pl-12 lg:col-start-auto lg:pl-0">
                 {p.open === 0 ? <span className={cn('text-[13px]', tx.muted)}>No open tasks</span> : (
