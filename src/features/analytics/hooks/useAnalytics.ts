@@ -24,14 +24,15 @@ export function useCompanyPerformance() {
     return useQuery({
         queryKey: ['company-performance'],
         queryFn: async () => {
-            const { data: companies, error: compError } = await supabase
-                .from('companies')
-                .select(`
-                    name,
-                    projects(contract_value, actual_cost)
-                `);
+            // Money comes from project_money (only projects whose money this person may see).
+            const [{ data: companyRows, error: compError }, { data: money, error: moneyError }] = await Promise.all([
+                supabase.from('companies').select('id, name'),
+                supabase.from('project_money').select('company_id, contract_value, actual_cost'),
+            ]);
 
             if (compError) throw compError;
+            if (moneyError) throw moneyError;
+            const companies = (companyRows ?? []).map(c => ({ name: c.name, projects: (money ?? []).filter(m => m.company_id === c.id) }));
 
             return companies.map((c: any) => {
                 const projectsCount = c.projects?.length || 0;
@@ -57,11 +58,13 @@ export function useMonthlyTrend() {
             // This would ideally be a SQL view or specialized RPC for better performance
             const { data: tasks, error } = await supabase
                 .from('tasks')
-                .select('created_at, stage, project:projects(contract_value)')
+                .select('created_at, stage, project_id')
                 .is('archived_at', null)
                 .eq('stage', 'completed');
 
             if (error) throw error;
+            const { data: money } = await supabase.from('project_money').select('project_id, contract_value');
+            const valueOf = new Map((money ?? []).map(m => [m.project_id, Number(m.contract_value) || 0]));
 
             const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
             const trend: Record<string, MonthlyTrend> = {};
@@ -79,7 +82,7 @@ export function useMonthlyTrend() {
                 const monthName = months[d.getMonth()];
                 if (trend[monthName]) {
                     trend[monthName].tasks++;
-                    trend[monthName].revenue += Number(task.project?.contract_value || 0) / 10; // Simulated revenue allocation
+                    trend[monthName].revenue += (valueOf.get(task.project_id) ?? 0) / 10; // Simulated revenue allocation
                 }
             });
 

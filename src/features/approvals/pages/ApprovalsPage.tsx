@@ -1,731 +1,446 @@
-import { useState, useMemo } from 'react';
-import {
-    CheckCircle2,
-    XCircle,
-    Clock,
-    FileText,
-    User,
-    Building2,
-    Search,
-    ShieldCheck,
-    History,
-    AlertCircle,
-    Loader2,
-    Check,
-    MessageSquare,
-    ChevronRight
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-hot-toast';
+import { BadgeCheck, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, History, Inbox, Loader2, Search, Undo2, X } from 'lucide-react';
 
-import { useApprovals, useProcessApproval, type Approval } from '../hooks/useApprovals';
-import { useAuth } from '@/features/auth/hooks/useAuth';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import {
+    HISTORY_PAGE, KIND_LABEL, approvalKind, useApprovalHistory, useApprovalQueue, useApprovalStats, useProcessApproval,
+    type Approval, type ApprovalKind,
+} from '../hooks/useApprovals';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { tx } from '@/features/dashboard/components/tokens';
-import {
-    formatDate,
-    formatRelativeTime,
-    cn,
-    getCompanyTheme,
-    getCompanyColor,
-    DEFAULT_BRAND_COLOR
-} from '@/lib/utils';
+import { DialogShell } from '@/components/ui/dialog-shell';
+import { PAGE_WIDTH, PageHeader, Kpi, KpiRow, Panel } from '@/components/ui/page-kit';
+import { cn, formatDate, formatRelativeTime } from '@/lib/utils';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
 import { useCompanies } from '@/features/projects/hooks/useProjects';
-import { canApprove } from '@/lib/permissions';
+import { useCan } from '@/hooks/usePermissions';
 import CompletionReview from '../components/CompletionReview';
+import CloseOutSummary from '@/features/projects/components/CloseOutSummary';
 import TaskDetailModal from '@/features/tasks/components/TaskDetailModal';
 
-type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
+/**
+ * Approvals as a queue. "To review" lists waiting requests oldest first, one
+ * line each, so a long queue stays scannable; a request opens in a side panel
+ * with everything needed to decide, and after a decision the next one opens.
+ * "Decided" is the history, filtered and paged in the database so it stays
+ * quick however much builds up.
+ */
+
+type View = 'queue' | 'history';
+type KindFilter = 'all' | ApprovalKind;
+
+const DAY = 86_400_000;
+/** Requests waiting longer than this are flagged: someone is held up. */
+const STALE_DAYS = 3;
+const QUEUE_STEP = 25;
+
+const waitingDays = (a: Approval) => Math.floor((Date.now() - new Date(a.created_at).getTime()) / DAY);
+const waitingLabel = (d: number) => (d === 0 ? 'Today' : d === 1 ? '1 day' : `${d} days`);
+
+/** A request's one-line name, whatever kind it is. */
+function titleOf(a: Approval): string {
+    if (a.title) return a.title;
+    if (approvalKind(a) === 'project_completion') return `Close out ${a.project?.name ?? 'project'}`;
+    return a.content?.split('\n')[0]?.slice(0, 120) || KIND_LABEL[approvalKind(a)];
+}
+
+function useDebounced<T>(value: T, ms = 300): T {
+    const [v, setV] = useState(value);
+    useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);
+    return v;
+}
+
+const fieldCls = 'h-10 rounded-[8px] border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-progress focus:ring-2 focus:ring-progress/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-progress';
 
 export default function ApprovalsPage() {
-    const { user } = useAuth();
+    const { mightDo } = useCan();
     const { selectedCompanyId } = useCompanyStore();
     const { data: companies = [] } = useCompanies();
-    const { data: approvals = [], isLoading } = useApprovals(selectedCompanyId);
-    const processApproval = useProcessApproval();
+    // Whether this person decides anything here; each request is checked again in the panel.
+    const canDecide = mightDo('approvals.decide') || mightDo('project.complete');
 
-    const [selectedApproval, setSelectedApproval] = useState<string | null>(null);
-    const [adminNotes, setAdminNotes] = useState('');
-    const [searchQuery, setSearchQuery] = useState('');
-    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-
-    // Admins and leads sign off work (canApprove); executives and PAs only watch.
-    const canDecide = canApprove(user);
+    const [view, setView] = useState<View>('queue');
+    const [openId, setOpenId] = useState<string | null>(null);
     const [openTask, setOpenTask] = useState<string | null>(null);
 
-    const currentCompanyName = useMemo(() => {
-        if (selectedCompanyId === 'all') return 'Global View';
-        return companies.find(c => c.id === selectedCompanyId)?.name || 'Company View';
-    }, [selectedCompanyId, companies]);
+    // Queue filters (applied on the page).
+    const [qSearch, setQSearch] = useState('');
+    const [qKind, setQKind] = useState<KindFilter>('all');
+    const [qProject, setQProject] = useState('all');
+    const [newestFirst, setNewestFirst] = useState(false);
+    const [shown, setShown] = useState(QUEUE_STEP);
 
-    const theme = getCompanyTheme(currentCompanyName);
+    // History filters (applied in the database).
+    const [hSearch, setHSearch] = useState('');
+    const [hKind, setHKind] = useState<KindFilter>('all');
+    const [hStatus, setHStatus] = useState<'all' | 'approved' | 'rejected'>('all');
+    const [page, setPage] = useState(0);
+    const hSearchDebounced = useDebounced(hSearch);
 
-    // Calculated metrics
-    const metrics = useMemo(() => {
-        const pending = approvals.filter(a => a.status === 'pending');
-        const approved = approvals.filter(a => a.status === 'approved');
-        const rejected = approvals.filter(a => a.status === 'rejected');
-        return {
-            total: approvals.length,
-            pending: pending.length,
-            approved: approved.length,
-            rejected: rejected.length
-        };
-    }, [approvals]);
+    const { data: queue = [], isLoading } = useApprovalQueue(selectedCompanyId);
+    const { data: stats } = useApprovalStats(selectedCompanyId);
+    const history = useApprovalHistory({ companyId: selectedCompanyId, status: hStatus, kind: hKind, search: hSearchDebounced, page });
 
-    // Filtered list
-    const filteredApprovals = useMemo(() => {
-        const query = searchQuery.trim().toLowerCase();
-        return approvals.filter(approval => {
-            const matchesStatus = statusFilter === 'all' || approval.status === statusFilter;
-            if (!matchesStatus) return false;
+    useEffect(() => { setPage(0); }, [hStatus, hKind, hSearchDebounced, selectedCompanyId]);
+    useEffect(() => { setShown(QUEUE_STEP); }, [qSearch, qKind, qProject, newestFirst]);
 
-            if (!query) return true;
-            const projectName = approval.project?.name?.toLowerCase() || '';
-            const requesterName = approval.requester?.name?.toLowerCase() || '';
-            const requesterEmail = approval.requester?.email?.toLowerCase() || '';
-            const type = approval.type?.toLowerCase().replace('_', ' ') || '';
-            const content = (approval.content || approval.comments || '').toLowerCase();
+    const scope = selectedCompanyId === 'all' ? null : companies.find(c => c.id === selectedCompanyId)?.name ?? null;
 
-            return (
-                projectName.includes(query) ||
-                requesterName.includes(query) ||
-                requesterEmail.includes(query) ||
-                type.includes(query) ||
-                content.includes(query)
-            );
-        });
-    }, [approvals, statusFilter, searchQuery]);
+    const projects = useMemo(() => {
+        const m = new Map<string, string>();
+        queue.forEach(a => a.project?.name && m.set(a.project_id, a.project.name));
+        return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    }, [queue]);
 
-    const handleAction = async (id: string, status: 'approved' | 'rejected') => {
-        if (!user || !canDecide) return;
+    const filteredQueue = useMemo(() => {
+        const q = qSearch.trim().toLowerCase();
+        const rows = queue.filter(a =>
+            (qKind === 'all' || approvalKind(a) === qKind) &&
+            (qProject === 'all' || a.project_id === qProject) &&
+            (!q || [titleOf(a), a.project?.name, a.requester?.name, a.content].some(v => v?.toLowerCase().includes(q))));
+        return newestFirst ? [...rows].reverse() : rows;
+    }, [queue, qSearch, qKind, qProject, newestFirst]);
+
+    const stale = queue.filter(a => waitingDays(a) > STALE_DAYS).length;
+    const oldest = queue[0];
+    const opened = queue.find(a => a.id === openId) ?? history.data?.rows.find(a => a.id === openId) ?? null;
+    const queueFiltered = qSearch || qKind !== 'all' || qProject !== 'all';
+
+    return (
+        <div className={cn(PAGE_WIDTH, 'space-y-6 pb-16 animate-fade-in')}>
+            <PageHeader
+                icon={BadgeCheck}
+                title="Approvals"
+                scope={scope}
+                subtitle={canDecide ? 'Sign off finished tasks and project close-outs. Oldest requests first.' : 'You can follow requests here. Someone with sign-off permission decides.'}
+            />
+
+            <KpiRow>
+                <Kpi label="Waiting for a decision" icon={Inbox} value={isLoading ? '–' : queue.length} attention={stale > 0}
+                    caption={stale > 0 ? `${stale} waiting more than ${STALE_DAYS} days` : queue.length ? 'None overdue' : 'All clear'} />
+                <Kpi label="Oldest request" icon={Clock} value={oldest ? waitingLabel(waitingDays(oldest)) : '–'} attention={!!oldest && waitingDays(oldest) > STALE_DAYS}
+                    caption={oldest ? titleOf(oldest) : 'Nothing waiting'} />
+                <Kpi label="Approved" icon={CheckCircle2} value={stats?.approved ?? '–'} caption="Last 30 days" />
+                <Kpi label="Sent back" icon={Undo2} value={stats?.rejected ?? '–'} caption="Last 30 days" />
+            </KpiRow>
+
+            {/* View switch */}
+            <div role="tablist" aria-label="Approvals" className="inline-flex rounded-[10px] border border-line bg-surface p-1 dark:border-slate-800 dark:bg-slate-900">
+                {([['queue', 'To review', queue.length], ['history', 'Decided', history.data?.total]] as const).map(([id, label, n]) => (
+                    <button key={id} role="tab" type="button" aria-selected={view === id} onClick={() => setView(id)}
+                        className={cn('flex items-center gap-1.5 rounded-[7px] px-3.5 py-1.5 text-sm font-semibold', focusRing,
+                            view === id ? 'bg-ink text-white dark:bg-white dark:text-ink' : 'text-ink-muted hover:text-ink dark:text-slate-400 dark:hover:text-slate-100')}>
+                        {label}
+                        {n != null && view === id && <span className="tabular-nums opacity-75">{n}</span>}
+                        {n != null && view !== id && id === 'queue' && n > 0 && <span className="tabular-nums opacity-75">{n}</span>}
+                    </button>
+                ))}
+            </div>
+
+            {view === 'queue' ? (
+                <Panel icon={Inbox} title="To review" id="queue"
+                    note={queueFiltered ? `${filteredQueue.length} of ${queue.length}` : `${queue.length} waiting`}>
+                    {/* Filters */}
+                    <div className="flex flex-col gap-2 border-b border-line px-5 py-3 dark:border-slate-800 md:flex-row md:items-center">
+                        <SearchBox value={qSearch} onChange={setQSearch} placeholder="Search requests, projects or people" />
+                        <div className="flex flex-wrap gap-2">
+                            <KindSelect value={qKind} onChange={setQKind} id="q-kind" />
+                            {projects.length > 1 && (
+                                <select aria-label="Project" value={qProject} onChange={e => setQProject(e.target.value)} className={cn(fieldCls, 'max-w-[220px]')}>
+                                    <option value="all">All projects</option>
+                                    {projects.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                                </select>
+                            )}
+                            <select aria-label="Order" value={newestFirst ? 'new' : 'old'} onChange={e => setNewestFirst(e.target.value === 'new')} className={fieldCls}>
+                                <option value="old">Oldest first</option>
+                                <option value="new">Newest first</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    {isLoading ? (
+                        <div className="space-y-2 p-5">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-14 rounded-[10px]" />)}</div>
+                    ) : filteredQueue.length === 0 ? (
+                        <Empty
+                            title={queueFiltered ? 'No requests match' : 'Nothing waiting'}
+                            body={queueFiltered ? 'Try another search or clear the filters.' : 'Finished tasks and project close-outs sent for sign-off will appear here.'}
+                            action={queueFiltered ? () => { setQSearch(''); setQKind('all'); setQProject('all'); } : undefined}
+                        />
+                    ) : (
+                        <>
+                            <ul className="divide-y divide-line dark:divide-slate-800">
+                                {filteredQueue.slice(0, shown).map(a => <QueueRow key={a.id} a={a} onOpen={() => setOpenId(a.id)} />)}
+                            </ul>
+                            {filteredQueue.length > shown && (
+                                <div className="border-t border-line p-3 text-center dark:border-slate-800">
+                                    <Button variant="ghost" size="sm" onClick={() => setShown(s => s + QUEUE_STEP)}>
+                                        Show {Math.min(QUEUE_STEP, filteredQueue.length - shown)} more of {filteredQueue.length - shown}
+                                    </Button>
+                                </div>
+                            )}
+                        </>
+                    )}
+                </Panel>
+            ) : (
+                <Panel icon={History} title="Decided" id="history" note={history.data ? `${history.data.total} decisions` : undefined}>
+                    <div className="flex flex-col gap-2 border-b border-line px-5 py-3 dark:border-slate-800 md:flex-row md:items-center">
+                        <SearchBox value={hSearch} onChange={setHSearch} placeholder="Search titles, notes and decisions" />
+                        <div className="flex flex-wrap gap-2">
+                            <KindSelect value={hKind} onChange={setHKind} id="h-kind" />
+                            <select aria-label="Decision" value={hStatus} onChange={e => setHStatus(e.target.value as typeof hStatus)} className={fieldCls}>
+                                <option value="all">All decisions</option>
+                                <option value="approved">Approved</option>
+                                <option value="rejected">Sent back</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    {history.isLoading ? (
+                        <div className="space-y-2 p-5">{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 rounded-[10px]" />)}</div>
+                    ) : history.isError ? (
+                        <Empty title="History couldn’t load" body="Check your connection and try again." />
+                    ) : !history.data?.rows.length ? (
+                        <Empty title="No decisions found" body={hSearch || hKind !== 'all' || hStatus !== 'all' ? 'Try another search or clear the filters.' : 'Decisions appear here once requests are approved or sent back.'} />
+                    ) : (
+                        <>
+                            <ul className={cn('divide-y divide-line dark:divide-slate-800', history.isFetching && 'opacity-60')}>
+                                {history.data.rows.map(a => <HistoryRow key={a.id} a={a} onOpen={() => setOpenId(a.id)} />)}
+                            </ul>
+                            <Pager page={page} total={history.data.total} onPage={setPage} />
+                        </>
+                    )}
+                </Panel>
+            )}
+
+            <ReviewPanel
+                approval={opened}
+                queue={filteredQueue}
+                onClose={() => setOpenId(null)}
+                onNavigate={setOpenId}
+                onOpenTask={setOpenTask}
+            />
+            <TaskDetailModal taskId={openTask} open={!!openTask} onClose={() => setOpenTask(null)} onOpenTask={setOpenTask} />
+        </div>
+    );
+}
+
+// --- Rows ---
+
+function Meta({ a, extra }: { a: Approval; extra?: string }) {
+    return (
+        <span className="block truncate text-[12.5px] text-ink-muted dark:text-slate-400">
+            {[KIND_LABEL[approvalKind(a)], a.project?.name, a.requester?.name && `from ${a.requester.name}`, extra].filter(Boolean).join(' · ')}
+        </span>
+    );
+}
+
+function QueueRow({ a, onOpen }: { a: Approval; onOpen: () => void }) {
+    const d = waitingDays(a);
+    const late = d > STALE_DAYS;
+    return (
+        <li>
+            <button type="button" onClick={onOpen} className={cn('flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-paper dark:hover:bg-slate-800/60', focusRing, '-outline-offset-2')}>
+                <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-semibold text-ink dark:text-slate-100">{titleOf(a)}</span>
+                    <Meta a={a} />
+                </span>
+                <span className={cn('shrink-0 text-right text-[12.5px] tabular-nums', late ? 'font-semibold text-blocked dark:text-red-300' : 'text-ink-muted dark:text-slate-400')}
+                    title={`Sent ${formatDate(a.created_at)}`}>
+                    {d === 0 ? 'Today' : `Waiting ${waitingLabel(d)}`}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint" aria-hidden />
+            </button>
+        </li>
+    );
+}
+
+function HistoryRow({ a, onOpen }: { a: Approval; onOpen: () => void }) {
+    const approved = a.status === 'approved';
+    const decided = a.updated_at ?? a.created_at;
+    return (
+        <li>
+            <button type="button" onClick={onOpen} className={cn('flex w-full items-start gap-3 px-5 py-3 text-left hover:bg-paper dark:hover:bg-slate-800/60', focusRing, '-outline-offset-2')}>
+                {approved
+                    ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-label="Approved" />
+                    : <Undo2 className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-label="Sent back" />}
+                <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium text-ink dark:text-slate-100">{titleOf(a)}</span>
+                    <Meta a={a} />
+                    {a.comments && <span className="mt-0.5 block truncate text-[12.5px] text-ink-muted dark:text-slate-400">“{a.comments}”</span>}
+                </span>
+                <span className="shrink-0 text-right text-[12.5px] text-ink-muted dark:text-slate-400">
+                    <span className="block font-medium text-ink dark:text-slate-200">{approved ? 'Approved' : 'Sent back'}</span>
+                    <span className="block">{a.approver?.name ? `${a.approver.name} · ` : ''}{formatDate(decided)}</span>
+                </span>
+            </button>
+        </li>
+    );
+}
+
+function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+    return (
+        <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden />
+            <input type="search" aria-label={placeholder} placeholder={placeholder} value={value} onChange={e => onChange(e.target.value)}
+                className={cn(fieldCls, 'w-full pl-9')} />
+        </div>
+    );
+}
+
+function KindSelect({ value, onChange, id }: { value: KindFilter; onChange: (v: KindFilter) => void; id: string }) {
+    return (
+        <select id={id} aria-label="Kind of request" value={value} onChange={e => onChange(e.target.value as KindFilter)} className={fieldCls}>
+            <option value="all">All kinds</option>
+            <option value="task">{KIND_LABEL.task}</option>
+            <option value="project_completion">{KIND_LABEL.project_completion}</option>
+            <option value="other">{KIND_LABEL.other}</option>
+        </select>
+    );
+}
+
+function Pager({ page, total, onPage }: { page: number; total: number; onPage: (p: number) => void }) {
+    const pages = Math.max(1, Math.ceil(total / HISTORY_PAGE));
+    if (pages <= 1) return null;
+    const from = page * HISTORY_PAGE + 1;
+    const to = Math.min(total, from + HISTORY_PAGE - 1);
+    return (
+        <nav aria-label="History pages" className="flex items-center justify-between border-t border-line px-5 py-3 text-[13px] text-ink-muted dark:border-slate-800 dark:text-slate-400">
+            <span className="tabular-nums">{from}–{to} of {total}</span>
+            <span className="flex gap-1.5">
+                <Button variant="outline" size="sm" disabled={page === 0} onClick={() => onPage(page - 1)} className="gap-1"><ChevronLeft className="h-4 w-4" aria-hidden /> Newer</Button>
+                <Button variant="outline" size="sm" disabled={page >= pages - 1} onClick={() => onPage(page + 1)} className="gap-1">Older <ChevronRight className="h-4 w-4" aria-hidden /></Button>
+            </span>
+        </nav>
+    );
+}
+
+function Empty({ title, body, action }: { title: string; body: string; action?: () => void }) {
+    return (
+        <div className="px-5 py-14 text-center">
+            <p className="text-[14px] font-semibold text-ink dark:text-slate-100">{title}</p>
+            <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-muted dark:text-slate-400">{body}</p>
+            {action && <Button variant="outline" size="sm" className="mt-4" onClick={action}>Clear filters</Button>}
+        </div>
+    );
+}
+
+// --- The side panel: everything needed to decide ---
+
+function ReviewPanel({ approval: a, queue, onClose, onNavigate, onOpenTask }: {
+    approval: Approval | null; queue: Approval[];
+    onClose: () => void; onNavigate: (id: string | null) => void; onOpenTask: (id: string) => void;
+}) {
+    const process = useProcessApproval();
+    const { can } = useCan();
+    const [note, setNote] = useState('');
+    useEffect(() => { setNote(''); }, [a?.id]);
+
+    if (!a) return <DialogShell open={false} onClose={onClose} title="">{null}</DialogShell>;
+
+    const kind = approvalKind(a);
+    const canDecide = can(kind === 'project_completion' ? 'project.complete' : 'approvals.decide', a.project);
+    const pending = a.status === 'pending';
+    const idx = queue.findIndex(q => q.id === a.id);
+    const inQueue = pending && idx >= 0;
+    const first = a.requester?.name?.split(' ')[0] ?? 'them';
+
+    const decide = async (status: 'approved' | 'rejected') => {
+        if (status === 'rejected' && !note.trim()) { toast.error('Say what needs to change before sending it back.'); return; }
+        // The next request to show once this one leaves the queue.
+        const next = inQueue ? queue[idx + 1] ?? queue[idx - 1] ?? null : null;
         try {
-            const defaultNote = status === 'approved'
-                ? 'Request verified and approved.'
-                : 'Request declined after governance review.';
-            const notes = adminNotes.trim() || defaultNote;
-
-            await processApproval.mutateAsync({
-                id,
-                status,
-                comments: notes
-            });
-            toast.success(status === 'approved' ? 'Approved. The owner can see your note on the task.' : 'Sent back. The task is open again and the owner can see why.');
-            setSelectedApproval(null);
-            setAdminNotes('');
-        } catch (error) {
-            console.error('Failed to process approval:', error);
-            toast.error('Failed to process request. Please try again.');
+            await process.mutateAsync({ id: a.id, status, comments: note.trim() || (status === 'approved' ? 'Approved.' : undefined) });
+            const what = kind === 'project_completion'
+                ? status === 'approved' ? 'Project closed out. It now shows as Completed.' : `Sent back. ${first} sees your note on the project.`
+                : kind === 'task'
+                    ? status === 'approved' ? `Approved. ${first} sees your note on the task.` : `Sent back. The task is open again and ${first} can see why.`
+                    : status === 'approved' ? 'Approved.' : 'Sent back.';
+            toast.success(next ? `${what} Showing the next request.` : what);
+            onNavigate(next?.id ?? null);
+        } catch (e) {
+            toast.error(e instanceof Error ? e.message : 'The decision couldn’t be saved. Try again.');
         }
     };
 
-    // Loading Skeletons
-    if (isLoading) {
-        return (
-            <div className="mx-auto w-full max-w-[1440px] space-y-6 pb-16">
-                {/* Header Skeleton */}
-                <div className="space-y-2">
-                    <Skeleton className="h-8 w-64 rounded-lg" />
-                    <Skeleton className="h-4 w-96 rounded-md" />
-                </div>
-
-                {/* 4 KPI Skeletons */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                    {[1, 2, 3, 4].map(i => (
-                        <Card key={i} className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900">
-                            <CardContent className="p-5 space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <Skeleton className="h-4 w-24 rounded" />
-                                    <Skeleton className="h-10 w-10 rounded-xl" />
-                                </div>
-                                <Skeleton className="h-8 w-16 rounded-lg" />
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
-
-                {/* Filter skeleton */}
-                <div className="flex gap-3">
-                    <Skeleton className="h-10 w-72 rounded-lg" />
-                    <Skeleton className="h-10 w-32 rounded-lg" />
-                </div>
-
-                {/* Cards skeleton */}
-                <div className="space-y-4">
-                    {[1, 2, 3].map(i => (
-                        <Card key={i} className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900">
-                            <CardContent className="p-6 space-y-4">
-                                <div className="flex justify-between items-center">
-                                    <div className="flex gap-3 items-center">
-                                        <Skeleton className="h-12 w-12 rounded-xl" />
-                                        <div className="space-y-1">
-                                            <Skeleton className="h-5 w-40 rounded" />
-                                            <Skeleton className="h-3 w-28 rounded" />
-                                        </div>
-                                    </div>
-                                    <Skeleton className="h-6 w-24 rounded-full" />
-                                </div>
-                                <Skeleton className="h-20 w-full rounded-xl" />
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
-            </div>
-        );
-    }
-
-    const pendingList = filteredApprovals.filter(a => a.status === 'pending');
-    const processedList = filteredApprovals.filter(a => a.status !== 'pending');
-
     return (
-        <div className="mx-auto w-full max-w-[1440px] space-y-6 pb-16 animate-fade-in">
-            {/* Page Header */}
-            <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand/10 text-brand border border-brand/20">
-                            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-                        </div>
-                        <div>
-                            <div className="flex items-center gap-2">
-                                <h1 className={cn('text-2xl font-bold tracking-tight', tx.ink)}>
-                                    Approvals & Governance
-                                </h1>
-                                <Badge
-                                    variant="outline"
-                                    className="border-line bg-paper text-xs font-semibold dark:border-slate-800 dark:bg-slate-800/80"
-                                >
-                                    <span
-                                        className="mr-1.5 inline-block h-2 w-2 rounded-full"
-                                        style={{ backgroundColor: theme.primary || DEFAULT_BRAND_COLOR }}
-                                    />
-                                    {currentCompanyName}
-                                </Badge>
-                            </div>
-                            <p className={cn('text-sm mt-0.5', tx.muted)}>
-                                Review and authorize project stage transitions, completions, and governance requests.
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                {!canDecide && (
-                    <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                        <span>Viewing mode. Only administrators can approve or decline requests.</span>
+        <DialogShell open onClose={onClose} variant="side" className="max-w-2xl" title={titleOf(a)}
+            description={[KIND_LABEL[kind], a.project?.name, a.requester?.name && `from ${a.requester.name}`, `sent ${formatRelativeTime(a.created_at)}`].filter(Boolean).join(' · ')}>
+            <div className="flex h-full flex-col">
+                {inQueue && queue.length > 1 && (
+                    <div className="flex items-center justify-between border-b border-line px-6 py-2 text-[12.5px] text-ink-muted dark:border-slate-800 dark:text-slate-400">
+                        <span className="tabular-nums">Request {idx + 1} of {queue.length}</span>
+                        <span className="flex gap-1">
+                            <Button size="sm" variant="ghost" className="h-7 gap-1" disabled={idx === 0} onClick={() => onNavigate(queue[idx - 1].id)}>
+                                <ChevronLeft className="h-4 w-4" aria-hidden /> Previous
+                            </Button>
+                            <Button size="sm" variant="ghost" className="h-7 gap-1" disabled={idx === queue.length - 1} onClick={() => onNavigate(queue[idx + 1].id)}>
+                                Next <ChevronRight className="h-4 w-4" aria-hidden />
+                            </Button>
+                        </span>
                     </div>
                 )}
-            </header>
 
-            {/* KPI Ribbon (4 Tiles) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* Tile 1: Pending */}
-                <Card className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md">
-                    <CardContent className="p-5">
-                        <div className="flex items-center justify-between">
-                            <span className={cn('text-xs font-semibold uppercase tracking-wider', tx.muted)}>
-                                Pending Review
-                            </span>
-                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                                <Clock className="h-5 w-5" />
-                            </div>
+                <div className="flex-1 space-y-5 overflow-y-auto p-6">
+                    {!pending && (
+                        <div className={cn('rounded-[10px] border px-4 py-3 text-[13px]',
+                            a.status === 'approved' ? 'border-line dark:border-slate-800' : 'border-blocked/30 bg-blocked/5 dark:border-red-400/30 dark:bg-red-950/30')}>
+                            <p className="font-semibold text-ink dark:text-slate-100">
+                                {a.status === 'approved' ? 'Approved' : 'Sent back'}{a.approver?.name ? ` by ${a.approver.name}` : ''} · {formatDate(a.updated_at ?? a.created_at)}
+                            </p>
+                            {a.comments && <p className="mt-1 text-ink-muted dark:text-slate-300">“{a.comments}”</p>}
                         </div>
-                        <div className="mt-3 flex items-baseline gap-2">
-                            <span className={cn('text-3xl font-extrabold tracking-tight', tx.ink)}>
-                                {metrics.pending}
-                            </span>
-                            {metrics.pending > 0 && (
-                                <Badge variant="warning" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5">
-                                    Action Required
-                                </Badge>
-                            )}
-                        </div>
-                        <p className={cn('mt-1 text-xs', tx.faint)}>Awaiting administrative sign-off</p>
-                    </CardContent>
-                </Card>
+                    )}
 
-                {/* Tile 2: Approved */}
-                <Card className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md">
-                    <CardContent className="p-5">
-                        <div className="flex items-center justify-between">
-                            <span className={cn('text-xs font-semibold uppercase tracking-wider', tx.muted)}>
-                                Approved
-                            </span>
-                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                                <CheckCircle2 className="h-5 w-5" />
-                            </div>
-                        </div>
-                        <div className="mt-3 flex items-baseline gap-2">
-                            <span className={cn('text-3xl font-extrabold tracking-tight', tx.ink)}>
-                                {metrics.approved}
-                            </span>
-                            <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Completed</span>
-                        </div>
-                        <p className={cn('mt-1 text-xs', tx.faint)}>Successfully promoted to next stage</p>
-                    </CardContent>
-                </Card>
-
-                {/* Tile 3: Declined */}
-                <Card className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md">
-                    <CardContent className="p-5">
-                        <div className="flex items-center justify-between">
-                            <span className={cn('text-xs font-semibold uppercase tracking-wider', tx.muted)}>
-                                Declined
-                            </span>
-                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                                <XCircle className="h-5 w-5" />
-                            </div>
-                        </div>
-                        <div className="mt-3 flex items-baseline gap-2">
-                            <span className={cn('text-3xl font-extrabold tracking-tight', tx.ink)}>
-                                {metrics.rejected}
-                            </span>
-                            <span className="text-xs text-rose-600 dark:text-rose-400 font-medium">Rejected</span>
-                        </div>
-                        <p className={cn('mt-1 text-xs', tx.faint)}>Requires revision by team lead</p>
-                    </CardContent>
-                </Card>
-
-                {/* Tile 4: Total Requests */}
-                <Card className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md">
-                    <CardContent className="p-5">
-                        <div className="flex items-center justify-between">
-                            <span className={cn('text-xs font-semibold uppercase tracking-wider', tx.muted)}>
-                                Total Requests
-                            </span>
-                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                                <History className="h-5 w-5" />
-                            </div>
-                        </div>
-                        <div className="mt-3 flex items-baseline gap-2">
-                            <span className={cn('text-3xl font-extrabold tracking-tight', tx.ink)}>
-                                {metrics.total}
-                            </span>
-                            <span className={cn('text-xs font-medium', tx.faint)}>Overall volume</span>
-                        </div>
-                        <p className={cn('mt-1 text-xs', tx.faint)}>All recorded governance actions</p>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Filter & Search Bar */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                {/* Status Segmented Tabs */}
-                <div
-                    role="tablist"
-                    aria-label="Filter approvals by status"
-                    className="flex flex-wrap items-center gap-1 rounded-xl border border-line bg-paper p-1 dark:border-slate-800 dark:bg-slate-800/80"
-                >
-                    {[
-                        { id: 'all', label: 'All Requests', count: metrics.total },
-                        { id: 'pending', label: 'Pending', count: metrics.pending },
-                        { id: 'approved', label: 'Approved', count: metrics.approved },
-                        { id: 'rejected', label: 'Declined', count: metrics.rejected }
-                    ].map(tab => (
-                        <button
-                            key={tab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={statusFilter === tab.id}
-                            onClick={() => setStatusFilter(tab.id as StatusFilter)}
-                            className={cn(
-                                'flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all',
-                                statusFilter === tab.id
-                                    ? 'bg-surface text-ink shadow-sm dark:bg-slate-900 dark:text-slate-100'
-                                    : 'text-ink-muted hover:text-ink dark:text-slate-400 dark:hover:text-slate-200'
-                            )}
-                        >
-                            <span>{tab.label}</span>
-                            <span
-                                className={cn(
-                                    'rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums',
-                                    statusFilter === tab.id
-                                        ? 'bg-brand/15 text-brand'
-                                        : 'bg-muted text-ink-faint dark:bg-slate-700/60'
-                                )}
-                            >
-                                {tab.count}
-                            </span>
-                        </button>
-                    ))}
-                </div>
-
-                {/* Search Input */}
-                <div className="relative min-w-[280px]">
-                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted dark:text-slate-400" />
-                    <input
-                        type="text"
-                        placeholder="Search by project or requester..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="h-10 w-full rounded-xl border border-line bg-surface pl-9 pr-8 text-xs text-ink outline-none transition-colors focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                    />
-                    {searchQuery && (
-                        <button
-                            type="button"
-                            aria-label="Clear search query"
-                            onClick={() => setSearchQuery('')}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink text-xs dark:text-slate-400"
-                        >
-                            ×
-                        </button>
+                    {kind === 'task' && a.entity_id ? (
+                        <>
+                            <CompletionReview taskId={a.entity_id} onOpenTask={onOpenTask} />
+                            {a.content && <p className="text-[13px] text-ink-muted dark:text-slate-400"><span className="font-semibold">Their note:</span> {a.content}</p>}
+                        </>
+                    ) : kind === 'project_completion' ? (
+                        <>
+                            <section>
+                                <h3 className="text-sm font-semibold text-ink dark:text-slate-100">Handover note</h3>
+                                <p className="mt-1 whitespace-pre-wrap rounded-[10px] border border-line bg-paper/50 p-3 text-sm text-ink dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-200">
+                                    {a.content || 'No note.'}
+                                </p>
+                            </section>
+                            <section>
+                                <h3 className="text-sm font-semibold text-ink dark:text-slate-100">Where the project stands now</h3>
+                                <p className="text-[12.5px] text-ink-muted dark:text-slate-400">Live figures, not a snapshot from when it was sent.</p>
+                                <CloseOutSummary projectId={a.project_id} showMoney={can('money.view', a.project)} />
+                            </section>
+                            {pending && <p className="text-[12.5px] text-ink-muted dark:text-slate-400">Approving moves the project to Completed. Sending it back keeps it active and shows your note on the project page.</p>}
+                        </>
+                    ) : (
+                        <p className="whitespace-pre-wrap rounded-[10px] border border-line p-3 text-sm text-ink dark:border-slate-800 dark:text-slate-200">{a.content || 'No details given.'}</p>
                     )}
                 </div>
+
+                {pending && canDecide && (
+                    <div className="space-y-3 border-t border-line bg-surface p-5 dark:border-slate-800 dark:bg-slate-900">
+                        <label htmlFor="decision-note" className="block text-sm font-semibold text-ink dark:text-slate-100">Note for {first}</label>
+                        <textarea id="decision-note" rows={2} value={note} onChange={e => setNote(e.target.value)} aria-describedby="decision-note-hint"
+                            placeholder={kind === 'project_completion' ? 'e.g. Approved. Or: Close the two open snags first.' : 'e.g. Approved. Or: The delivery note isn’t signed. Attach the signed copy.'}
+                            className="w-full rounded-[8px] border border-line bg-surface p-3 text-sm text-ink outline-none focus:border-progress focus:ring-2 focus:ring-progress/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100" />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p id="decision-note-hint" className="text-[12.5px] text-ink-muted dark:text-slate-400">Required to send it back.</p>
+                            <span className="flex gap-2">
+                                <Button variant="outline" disabled={process.isPending} onClick={() => decide('rejected')} className="gap-1.5">
+                                    <X className="h-4 w-4" aria-hidden /> Send back
+                                </Button>
+                                <Button disabled={process.isPending} onClick={() => decide('approved')} className="gap-1.5 bg-ink text-white hover:bg-ink/90 dark:bg-slate-100 dark:text-slate-900">
+                                    {process.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
+                                    {kind === 'project_completion' ? 'Approve and close' : 'Approve'}
+                                </Button>
+                            </span>
+                        </div>
+                    </div>
+                )}
+                {pending && !canDecide && (
+                    <p className="border-t border-line p-5 text-[13px] text-ink-muted dark:border-slate-800 dark:text-slate-400">Waiting for someone with permission to sign this off.</p>
+                )}
             </div>
-
-            {/* Empty State when no filtered results */}
-            {filteredApprovals.length === 0 && (
-                <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-line bg-paper/50 py-20 text-center dark:border-slate-800 dark:bg-slate-900/40">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand/10 text-brand">
-                        <CheckCircle2 className="h-7 w-7" />
-                    </div>
-                    <h3 className={cn('mt-4 text-lg font-bold tracking-tight', tx.ink)}>
-                        {searchQuery ? 'No matching requests found' : 'All Clear — No Approvals'}
-                    </h3>
-                    <p className={cn('mt-1 max-w-sm text-xs', tx.muted)}>
-                        {searchQuery
-                            ? `No approval records matched "${searchQuery}". Try adjusting your keywords or clearing filters.`
-                            : statusFilter !== 'all'
-                                ? `There are currently no requests matching the "${statusFilter}" status filter.`
-                                : 'All project transitions and governance checkpoints are currently up to date.'}
-                    </p>
-                    {(searchQuery || statusFilter !== 'all') && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                                setSearchQuery('');
-                                setStatusFilter('all');
-                            }}
-                            className="mt-4 text-xs font-semibold"
-                        >
-                            Reset Filters
-                        </Button>
-                    )}
-                </div>
-            )}
-
-            {/* Pending Approvals Section */}
-            {pendingList.length > 0 && (
-                <section className="space-y-4" aria-labelledby="pending-requests-heading">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            <span className="flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse" />
-                            <h2 id="pending-requests-heading" className={cn('text-lg font-bold tracking-tight', tx.ink)}>
-                                Pending Requests Awaiting Action
-                            </h2>
-                            <Badge variant="warning" className="text-xs px-2 py-0.5 font-bold">
-                                {pendingList.length}
-                            </Badge>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4">
-                        {pendingList.map(approval => {
-                            const isSelected = selectedApproval === approval.id;
-                            const companyColor = getCompanyColor(approval.project?.name || '');
-
-                            return (
-                                <Card
-                                    key={approval.id}
-                                    className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md"
-                                >
-                                    <CardContent className="p-6 space-y-5">
-                                        {/* Card Header */}
-                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                            <div className="flex items-start gap-3.5">
-                                                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                                                    <FileText className="h-6 w-6" />
-                                                </div>
-                                                <div>
-                                                    <div className="flex items-center gap-2">
-                                                        <h3 className={cn('text-base font-bold capitalize', tx.ink)}>
-                                                            {approval.type.replace(/_/g, ' ')}
-                                                        </h3>
-                                                        <Badge variant="warning" className="text-[10px] font-bold uppercase tracking-wider">
-                                                            Pending
-                                                        </Badge>
-                                                    </div>
-                                                    <p className={cn('text-xs mt-1', tx.faint)}>
-                                                        Submitted {formatRelativeTime(approval.created_at)} • {formatDate(approval.created_at)}
-                                                    </p>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2 self-start sm:self-auto">
-                                                <Badge
-                                                    variant="outline"
-                                                    className="border-line bg-paper dark:border-slate-800 dark:bg-slate-800 text-xs font-semibold"
-                                                >
-                                                    <span
-                                                        className="mr-1.5 inline-block h-2 w-2 rounded-full"
-                                                        style={{ backgroundColor: companyColor }}
-                                                    />
-                                                    {approval.project?.name || 'Venture Project'}
-                                                </Badge>
-                                            </div>
-                                        </div>
-
-                                        {/* Project & Requester Metadata Strip */}
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-line bg-paper/60 p-4 dark:border-slate-800/80 dark:bg-slate-800/40">
-                                            <div className="flex items-center gap-3">
-                                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface border border-line dark:border-slate-700 dark:bg-slate-800">
-                                                    <Building2 className="h-4 w-4 text-ink-muted dark:text-slate-400" />
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <p className={cn('text-[11px] font-semibold uppercase tracking-wider', tx.faint)}>
-                                                        Associated Project
-                                                    </p>
-                                                    <p className={cn('text-sm font-bold truncate', tx.ink)}>
-                                                        {approval.project?.name || 'General Project'}
-                                                    </p>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-3">
-                                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface border border-line dark:border-slate-700 dark:bg-slate-800">
-                                                    <User className="h-4 w-4 text-ink-muted dark:text-slate-400" />
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <p className={cn('text-[11px] font-semibold uppercase tracking-wider', tx.faint)}>
-                                                        Requested By
-                                                    </p>
-                                                    <p className={cn('text-sm font-bold truncate', tx.ink)}>
-                                                        {approval.requester?.name || 'Project Team Lead'}
-                                                        {approval.requester?.email && (
-                                                            <span className={cn('ml-1.5 text-xs font-normal', tx.faint)}>
-                                                                ({approval.requester.email})
-                                                            </span>
-                                                        )}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* What's being approved */}
-                                        {approval.entity_type === 'task' && approval.entity_id ? (
-                                            <>
-                                                <CompletionReview taskId={approval.entity_id} onOpenTask={setOpenTask} />
-                                                {approval.content && (
-                                                    <p className={cn('text-[13px]', tx.faint)}>
-                                                        <span className="font-semibold">Request note:</span> {approval.content}
-                                                    </p>
-                                                )}
-                                            </>
-                                        ) : (
-                                            <div className="space-y-1.5">
-                                                <div className="flex items-center gap-1.5">
-                                                    <MessageSquare className="h-3.5 w-3.5 text-ink-muted dark:text-slate-400" />
-                                                    <span className={cn('text-[13px] font-semibold', tx.ink)}>What they’re asking for</span>
-                                                </div>
-                                                <div className="rounded-xl border border-line bg-paper/40 p-4 text-sm leading-relaxed text-ink dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-200">
-                                                    {approval.content || approval.comments || 'No extra notes provided by requester.'}
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* Admin Decision Form / Button Bar */}
-                                        {canDecide && (
-                                            <div className="pt-2 border-t border-line dark:border-slate-800">
-                                                {isSelected ? (
-                                                    <div className="space-y-3 rounded-xl border border-line bg-paper/60 p-4 dark:border-slate-800 dark:bg-slate-800/30 animate-fade-in">
-                                                        <div>
-                                                            <label
-                                                                htmlFor={`admin-notes-${approval.id}`}
-                                                                className={cn('block text-sm font-semibold mb-1', tx.ink)}
-                                                            >
-                                                                Your decision
-                                                            </label>
-                                                            <p className={cn('mb-2 text-[13px]', tx.faint)}>
-                                                                Add a note for {approval.requester?.name?.split(' ')[0] ?? 'them'}. It’s required if you send the work back, and they’ll see it on the task.
-                                                            </p>
-                                                            <label htmlFor={`admin-notes-${approval.id}`} className="sr-only">
-                                                                Note
-                                                            </label>
-                                                            <textarea
-                                                                id={`admin-notes-${approval.id}`}
-                                                                rows={3}
-                                                                placeholder="e.g. Approved. Or: The delivery note isn’t signed. Please attach the signed copy."
-                                                                value={adminNotes}
-                                                                onChange={(e) => setAdminNotes(e.target.value)}
-                                                                className="w-full rounded-lg border border-line bg-surface p-3 text-sm text-ink outline-none transition-all placeholder:text-ink-faint focus:border-brand focus:ring-2 focus:ring-brand/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                                                            />
-                                                        </div>
-
-                                                        <div className="flex flex-wrap items-center justify-end gap-2.5">
-                                                            <Button
-                                                                type="button"
-                                                                variant="outline"
-                                                                size="sm"
-                                                                disabled={processApproval.isPending}
-                                                                onClick={() => {
-                                                                    setSelectedApproval(null);
-                                                                    setAdminNotes('');
-                                                                }}
-                                                                className="text-xs font-semibold"
-                                                            >
-                                                                Cancel
-                                                            </Button>
-
-                                                            <Button
-                                                                type="button"
-                                                                variant="destructive"
-                                                                size="sm"
-                                                                disabled={processApproval.isPending}
-                                                                onClick={() => {
-                                                                    if (!adminNotes.trim()) { toast.error('Add a note saying what needs to change before sending it back.'); return; }
-                                                                    handleAction(approval.id, 'rejected');
-                                                                }}
-                                                                className="text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white"
-                                                            >
-                                                                {processApproval.isPending ? (
-                                                                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                                                ) : (
-                                                                    <XCircle className="mr-1.5 h-3.5 w-3.5" />
-                                                                )}
-                                                                {approval.entity_type === 'task' ? 'Send back' : 'Decline'}
-                                                            </Button>
-
-                                                            <Button
-                                                                type="button"
-                                                                size="sm"
-                                                                disabled={processApproval.isPending}
-                                                                onClick={() => handleAction(approval.id, 'approved')}
-                                                                className="text-xs font-semibold shadow-sm bg-brand text-brand-foreground hover:bg-brand/90"
-                                                            >
-                                                                {processApproval.isPending ? (
-                                                                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                                                ) : (
-                                                                    <Check className="mr-1.5 h-3.5 w-3.5" />
-                                                                )}
-                                                                Approve
-                                                            </Button>
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <div className="flex items-center justify-between">
-                                                        <span className={cn('text-xs', tx.faint)}>
-                                                            Check the proof, then approve or send it back.
-                                                        </span>
-                                                        <Button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setSelectedApproval(approval.id);
-                                                                setAdminNotes('');
-                                                            }}
-                                                            className="text-xs font-semibold gap-1.5 bg-brand text-brand-foreground hover:bg-brand/90"
-                                                        >
-                                                            Decide
-                                                            <ChevronRight className="h-3.5 w-3.5" />
-                                                        </Button>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            );
-                        })}
-                    </div>
-                </section>
-            )}
-
-            {/* Processed Approvals / History Section */}
-            {processedList.length > 0 && (
-                <section className="space-y-4" aria-labelledby="history-heading">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            <h2 id="history-heading" className={cn('text-lg font-bold tracking-tight', tx.ink)}>
-                                Governance Decision History
-                            </h2>
-                            <Badge variant="outline" className="text-xs px-2 py-0.5 border-line font-bold">
-                                {processedList.length}
-                            </Badge>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3">
-                        {processedList.map((approval: Approval) => {
-                            const isApproved = approval.status === 'approved';
-                            const companyColor = getCompanyColor(approval.project?.name || '');
-
-                            return (
-                                <Card
-                                    key={approval.id}
-                                    className="border-line bg-surface dark:border-slate-800 dark:bg-slate-900 shadow-sm transition-all hover:shadow-md"
-                                >
-                                    <CardContent className="p-4 sm:p-5">
-                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                            <div className="flex items-center gap-3.5">
-                                                <div
-                                                    className={cn(
-                                                        'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
-                                                        isApproved
-                                                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                                                            : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                                                    )}
-                                                >
-                                                    {isApproved ? (
-                                                        <CheckCircle2 className="h-5 w-5" />
-                                                    ) : (
-                                                        <XCircle className="h-5 w-5" />
-                                                    )}
-                                                </div>
-                                                <div>
-                                                    <div className="flex items-center gap-2">
-                                                        <h4 className={cn('text-sm font-bold', tx.ink)}>
-                                                            {approval.project?.name || 'Project Transition'}
-                                                        </h4>
-                                                        <span
-                                                            className="inline-block h-2 w-2 rounded-full"
-                                                            style={{ backgroundColor: companyColor }}
-                                                            title={approval.project?.name}
-                                                        />
-                                                    </div>
-                                                    <p className={cn('text-xs mt-0.5', tx.muted)}>
-                                                        <span className="capitalize">{approval.type.replace(/_/g, ' ')}</span>
-                                                        {' • '}
-                                                        <span>{formatDate(approval.created_at)}</span>
-                                                        {approval.requester?.name && (
-                                                            <>
-                                                                {' • Requested by '}
-                                                                <span className="font-medium text-ink dark:text-slate-200">
-                                                                    {approval.requester.name}
-                                                                </span>
-                                                            </>
-                                                        )}
-                                                    </p>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2.5 self-start sm:self-auto">
-                                                <Badge
-                                                    variant={isApproved ? 'success' : 'destructive'}
-                                                    className="px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider"
-                                                >
-                                                    {approval.status}
-                                                </Badge>
-                                            </div>
-                                        </div>
-
-                                        {/* Reviewer Note if available */}
-                                        {approval.comments && (
-                                            <div className="mt-3.5 rounded-lg border border-line bg-paper/50 px-3.5 py-2.5 text-xs leading-relaxed text-ink-muted dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
-                                                <span className="font-semibold text-ink dark:text-slate-100">Review Note: </span>
-                                                {approval.comments}
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            );
-                        })}
-                    </div>
-                </section>
-            )}
-            <TaskDetailModal taskId={openTask} open={!!openTask} onClose={() => setOpenTask(null)} onOpenTask={setOpenTask} />
-        </div>
+        </DialogShell>
     );
 }

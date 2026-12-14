@@ -15,11 +15,12 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
     return (
         <div className="overflow-hidden rounded-[14px] border border-line bg-surface shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="overflow-x-auto">
-                <table className="w-full min-w-[880px] text-left text-sm" role="table" aria-label="Projects list">
+                <table className="w-full min-w-[980px] text-left text-sm" role="table" aria-label="Projects list">
                     <thead>
                         <tr className={cn('border-b border-line text-[12px] font-medium dark:border-slate-800', tx.muted)}>
                             <th scope="col" className="px-5 py-3.5 font-semibold">Project</th>
                             {showCompany && <th scope="col" className="px-3 py-3.5 font-semibold">Company</th>}
+                            <th scope="col" className="px-3 py-3.5 font-semibold">Owner</th>
                             <th scope="col" className="px-3 py-3.5 font-semibold">Status</th>
                             <th scope="col" className="px-3 py-3.5 font-semibold">Contract</th>
                             <th scope="col" className="px-3 py-3.5 font-semibold">Margin</th>
@@ -76,6 +77,14 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
                                         </td>
                                     )}
 
+                                    {/* Project owner */}
+                                    <td className="max-w-[160px] px-3 py-3.5 text-xs">
+                                        {p.owner_name
+                                            ? <span className={cn('block truncate font-medium', p.owner?.deactivated_at ? 'text-blocked dark:text-red-300' : tx.ink)} title={p.team_names}>{p.owner_label}</span>
+                                            : <span className={tx.faint}>Not assigned</span>}
+                                        {(p.members?.length ?? 0) > 0 && <span className={cn('block text-[11.5px]', tx.muted)}>+ {p.members!.length} on the team</span>}
+                                    </td>
+
                                     {/* Status Badge */}
                                     <td className="whitespace-nowrap px-3 py-3.5">
                                         <span className={cn('rounded-[6px] border border-line px-2 py-0.5 text-[11px] font-semibold dark:border-slate-700', tx.ink)}>
@@ -85,7 +94,9 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
 
                                     {/* Contract Value */}
                                     <td className="whitespace-nowrap px-3 py-3.5 tabular-nums">
-                                        {contractVal > 0 ? (
+                                        {!p.money_visible ? (
+                                            <span className={cn('text-xs font-medium', tx.faint)} title="You don’t have permission to see this project’s money">–</span>
+                                        ) : contractVal > 0 ? (
                                             <span className={cn('font-semibold', tx.ink)}>
                                                 {formatCurrencyCompact(contractVal)}
                                             </span>
@@ -96,7 +107,9 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
 
                                     {/* Margin */}
                                     <td className="whitespace-nowrap px-3 py-3.5 tabular-nums text-xs">
-                                        {p.margin === null ? (
+                                        {!p.money_visible ? (
+                                            <span className={tx.faint} title="You don’t have permission to see this project’s money">–</span>
+                                        ) : p.margin === null ? (
                                             <span className={tx.faint}>No cost</span>
                                         ) : (
                                             <span

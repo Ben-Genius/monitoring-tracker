@@ -16,7 +16,8 @@ interface Figure {
  * Portfolio totals for every project in scope, regardless of the tab or search below.
  * Counts already shown elsewhere (project totals, tab counts) are deliberately left out.
  */
-export default function ProjectStatsRibbon({ projects }: { projects: ProjectRow[] }) {
+/** `showMoney` false: people who may not see money get project and task counts in place of value and margin. */
+export default function ProjectStatsRibbon({ projects, showMoney = true }: { projects: ProjectRow[]; showMoney?: boolean }) {
     const figures = useMemo<Figure[]>(() => {
         const value = projects.reduce((s, p) => s + (Number(p.contract_value) || 0), 0);
         const unvalued = projects.filter(p => !(Number(p.contract_value) > 0)).length;
@@ -36,7 +37,21 @@ export default function ProjectStatsRibbon({ projects }: { projects: ProjectRow[
         const blocked = projects.reduce((s, p) => s + p.blocked_tasks, 0);
         const blockedProjects = projects.filter(p => p.blocked_tasks > 0).length;
 
-        return [
+        const counts: Figure[] = [
+            {
+                label: 'Projects',
+                value: String(projects.length),
+                note: `${projects.filter(p => p.status === 'active').length} active`,
+                muted: projects.length === 0,
+            },
+            {
+                label: 'Open tasks',
+                value: String(allTasks - doneTasks),
+                note: allTasks ? `Across ${projects.filter(p => p.open_tasks > 0).length} projects` : 'No tasks have been added',
+                muted: allTasks === doneTasks,
+            },
+        ];
+        const money: Figure[] = [
             {
                 label: 'Contract value',
                 value: value > 0 ? formatCurrencyCompact(value) : 'Not set',
@@ -53,6 +68,9 @@ export default function ProjectStatsRibbon({ projects }: { projects: ProjectRow[
                 alert: margin !== null && margin < 0,
                 muted: margin === null,
             },
+        ];
+        return [
+            ...(showMoney ? money : counts),
             {
                 label: 'Tasks done',
                 value: allTasks ? `${Math.round((doneTasks / allTasks) * 100)}%` : 'No tasks',
@@ -68,7 +86,7 @@ export default function ProjectStatsRibbon({ projects }: { projects: ProjectRow[
                 alert: blocked > 0,
             },
         ];
-    }, [projects]);
+    }, [projects, showMoney]);
 
     return (
         <section aria-label="Portfolio summary" className="rounded-[14px] border border-line bg-surface dark:border-slate-800 dark:bg-slate-900">

@@ -19,6 +19,7 @@ export const routeChunks = {
     '/audit': () => import('@/features/audit/pages/AuditPage'),
     '/users': () => import('@/features/users/pages/UserManagementPage'),
     '/approvals': () => import('@/features/approvals/pages/ApprovalsPage'),
+    '/permissions': () => import('@/features/settings/pages/PermissionsPage'),
 } satisfies Record<string, () => Promise<PageModule>>;
 
 export type RoutePath = keyof typeof routeChunks;

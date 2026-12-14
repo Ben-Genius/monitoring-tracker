@@ -20,12 +20,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useProjects, useCompanies, type Project } from '@/features/projects/hooks/useProjects';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
-import { canAdminister, canViewAllCompanies } from '@/lib/permissions';
+import { canViewAllCompanies } from '@/lib/permissions';
+import { useCan } from '@/hooks/usePermissions';
 import CreateProjectModal from '@/features/projects/components/CreateProjectModal';
 import ProjectCard from '@/features/projects/components/ProjectCard';
 import ProjectTable from '@/features/projects/components/ProjectTable';
 import ProjectStatsRibbon from '@/features/projects/components/ProjectStatsRibbon';
-import { toProjectRow } from '@/features/projects/utils/projectRow';
+import { SERVICE_TYPES, toProjectRow } from '@/features/projects/utils/projectRow';
 import { useFilters, FilterBar } from '@/features/filters/components';
 import { ImportModal } from '@/features/import/components';
 import { tx } from '@/features/dashboard/components/tokens';
@@ -64,14 +65,7 @@ const FILTER_DEFS = [
         ],
     },
     {
-        field: 'service_type', label: 'Service', type: 'select' as const, options: [
-            { label: 'Construction', value: 'construction' },
-            { label: 'Logistics', value: 'logistics' },
-            { label: 'Technical', value: 'technical' },
-            { label: 'Manpower', value: 'manpower' },
-            { label: 'Energy', value: 'energy' },
-            { label: 'Mining', value: 'mining' },
-        ],
+        field: 'service_type', label: 'Service', type: 'select' as const, options: SERVICE_TYPES,
     },
     { field: 'contract_value', label: 'Contract value', type: 'number' as const },
 ];
@@ -80,6 +74,7 @@ const SORT_OPTIONS = [
     { label: 'Needs attention', field: 'attention' },
     { label: 'Progress', field: 'progress' },
     { label: 'Contract value', field: 'contract_value' },
+    { label: 'Budget used', field: 'budget_used' },
     { label: 'Handover date', field: 'expected_handover' },
     { label: 'Name', field: 'name' },
     { label: 'Created', field: 'created_at' },
@@ -98,6 +93,7 @@ const primaryBtn = 'inline-flex h-10 items-center gap-2 rounded-[8px] bg-ink px-
 
 export default function ProjectsPage() {
     const { user } = useAuth();
+    const { can } = useCan();
     const queryClient = useQueryClient();
     const { selectedCompanyId } = useCompanyStore();
     const [showArchived, setShowArchived] = useState(false);
@@ -114,14 +110,24 @@ export default function ProjectsPage() {
     const { data: companies = [] } = useCompanies();
 
     const canSeeAll = canViewAllCompanies(user);
-    const canCreate = canAdminister(user) || user?.role === 'lead';
+    const canCreate = can('project.create');
+    // "Mine": projects you own or are on the team of.
+    const [mineOnly, setMineOnly] = useState(false);
     const scopeName = scopeId ? companies.find(c => c.id === scopeId)?.name ?? 'your company' : 'all companies';
 
     // Counts come from the same scoped set the cards are drawn from.
-    const rows = useMemo(
-        () => (projects ?? []).filter(p => canSeeAll || p.company_id === user?.company_id).map(toProjectRow),
-        [projects, canSeeAll, user?.company_id]
+    // Money shows only where this person may see it (Roles and permissions).
+    const seesAllMoney = can('money.view');
+    const allRows = useMemo(
+        () => (projects ?? []).filter(p => canSeeAll || p.company_id === user?.company_id).map(p => toProjectRow(p, can('money.view', p))),
+        [projects, canSeeAll, user?.company_id, can]
     );
+    const sortOptions = seesAllMoney ? SORT_OPTIONS : SORT_OPTIONS.filter(o => o.field !== 'contract_value' && o.field !== 'budget_used');
+    const isMine = (r: typeof allRows[number]) => !!user && (r.engineer_id === user.id || !!r.members?.some(m => m.user_id === user.id));
+    const mineCount = allRows.filter(isMine).length;
+    const rows = useMemo(() => (mineOnly ? allRows.filter(isMine) : allRows),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [allRows, mineOnly, user?.id]);
 
     const counts = useMemo(() => {
         const c: Record<Lifecycle, number> = { all: rows.length, upcoming: 0, active: 0, on_hold: 0, completed: 0 };
@@ -137,7 +143,15 @@ export default function ProjectsPage() {
         [rows, tab]
     );
 
-    const filters = useFilters(inTab, FILTER_DEFS, { field: 'attention', direction: 'desc' });
+    // Owner choices come from the projects themselves, so the list only offers people who own something.
+    const filterDefs = useMemo(() => {
+        const owners = [...new Set(rows.map(r => r.owner_label))].sort((a, b) => Number(a === 'No owner') - Number(b === 'No owner') || a.localeCompare(b));
+        const base = seesAllMoney ? FILTER_DEFS : FILTER_DEFS.filter(f => f.field !== 'contract_value');
+        return owners.length
+            ? [...base, { field: 'owner_label', label: 'Owner', type: 'select' as const, options: owners.map(o => ({ label: o, value: o })) }]
+            : base;
+    }, [rows, seesAllMoney]);
+    const filters = useFilters(inTab, filterDefs, { field: 'attention', direction: 'desc' });
     const searching = filters.activeCount > 0;
 
     // Responsive page sizing: 9 items for 3x3 grid, 10 items for table
@@ -190,15 +204,29 @@ export default function ProjectsPage() {
                     >
                         <Archive className="h-4 w-4" aria-hidden /> {showArchived ? 'Hide archived' : 'Show archived'}
                     </button>
-                    <button type="button" onClick={() => setIsImportOpen(true)} className={secondaryBtn}>
-                        <Upload className="h-4 w-4" aria-hidden /> Import
-                    </button>
+                    {/* Staff only see their own projects, so the switch is for everyone else. */}
+                    {mineCount > 0 && user?.role !== 'employee' && (
+                        <button type="button" aria-pressed={mineOnly} onClick={() => setMineOnly(v => !v)}
+                            title="Projects you own or are on the team of"
+                            className={cn(secondaryBtn, mineOnly && 'border-ink bg-paper dark:border-slate-300 dark:bg-slate-800')}>
+                            Mine <span className="tabular-nums text-ink-muted">{mineCount}</span>
+                        </button>
+                    )}
+                    {canCreate && (
+                        <button type="button" onClick={() => setIsImportOpen(true)} className={secondaryBtn}>
+                            <Upload className="h-4 w-4" aria-hidden /> Import
+                        </button>
+                    )}
                     <button type="button" className={secondaryBtn} disabled={!filters.filtered.length}
                         title="Download the projects shown, with your filters, as a spreadsheet"
                         onClick={() => void downloadCsv('commit-projects', filters.filtered.map(p => ({
-                            Project: p.name, Company: p.company_name, Status: p.status,
-                            'Contract value (GHS)': Number(p.contract_value) || 0, 'Actual cost (GHS)': Number(p.actual_cost) || 0,
-                            'Margin %': p.margin == null ? '' : Math.round(p.margin),
+                            Project: p.name, Company: p.company_name, Owner: p.owner_label, Team: p.team_names, Status: p.status,
+                            ...(seesAllMoney || filters.filtered.some(r => r.money_visible) ? {
+                                'Contract value (GHS)': p.money_visible ? Number(p.contract_value) || 0 : '',
+                                'Budget (GHS)': !p.money_visible || p.budget == null ? '' : Number(p.budget),
+                                'Actual cost (GHS)': p.money_visible ? Number(p.actual_cost) || 0 : '',
+                                'Margin %': p.margin == null ? '' : Math.round(p.margin),
+                            } : {}),
                             Start: day(p.start_date), Handover: day(p.expected_handover),
                             'Open tasks': p.open_tasks, 'Blocked tasks': p.blocked_tasks, 'Done tasks': p.done_tasks, 'Progress %': p.progress,
                         })), 'projects')}>
@@ -216,7 +244,7 @@ export default function ProjectsPage() {
             {isLoading ? (
                 <Skeleton className="h-[218px] rounded-[14px] lg:h-[109px]" />
             ) : (
-                <ProjectStatsRibbon projects={rows} />
+                <ProjectStatsRibbon projects={rows} showMoney={seesAllMoney} />
             )}
 
             {/* Lifecycle Tabs and View Switcher */}
@@ -297,7 +325,7 @@ export default function ProjectsPage() {
                     </div>
                 </div>
 
-                <FilterBar filters={filters} sortOptions={SORT_OPTIONS} searchPlaceholder="Search projects or companies" className="mt-4" />
+                <FilterBar filters={filters} sortOptions={sortOptions} searchPlaceholder="Search projects, owners or companies" className="mt-4" />
 
                 <div className="mt-5">
                     {isLoading ? (

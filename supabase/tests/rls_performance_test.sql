@@ -56,7 +56,8 @@ INSERT INTO companies (id, name, organization_id) VALUES ('a1000000-0000-4000-80
 INSERT INTO users (id, email, name, role, company_id) VALUES
   ('aa000000-0000-4000-8000-0000000000a1', 'ama@home.test',  'Ama',  'employee', 'a1000000-0000-4000-8000-000000000001'),
   ('aa000000-0000-4000-8000-0000000000a2', 'kofi@home.test', 'Kofi', 'employee', 'a1000000-0000-4000-8000-000000000001');
-INSERT INTO projects (id, name, company_id) VALUES ('a2000000-0000-4000-8000-000000000001', 'Home project', 'a1000000-0000-4000-8000-000000000001');
+-- Ama owns it: staff only see projects they are on.
+INSERT INTO projects (id, name, company_id, engineer_id) VALUES ('a2000000-0000-4000-8000-000000000001', 'Home project', 'a1000000-0000-4000-8000-000000000001', 'aa000000-0000-4000-8000-0000000000a1');
 
 SELECT tests.sign_in('aa000000-0000-4000-8000-0000000000a1');
 SET LOCAL ROLE authenticated;

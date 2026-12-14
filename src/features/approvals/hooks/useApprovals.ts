@@ -31,7 +31,110 @@ export interface Approval {
     project?: {
         name: string;
         company_id: string;
+        /** For deciding who may sign it off (Roles and permissions). */
+        engineer_id?: string | null;
+        members?: { user_id: string }[] | null;
     };
+}
+
+/** What a request is about, as people say it. */
+export type ApprovalKind = 'task' | 'project_completion' | 'other';
+export const approvalKind = (a: Pick<Approval, 'entity_type'>): ApprovalKind =>
+    a.entity_type === 'task' ? 'task' : a.entity_type === 'project_completion' ? 'project_completion' : 'other';
+export const KIND_LABEL: Record<ApprovalKind, string> = {
+    task: 'Task sign-off',
+    project_completion: 'Project close-out',
+    other: 'Other request',
+};
+
+const LIST_SELECT = `
+    id, project_id, requester_id, approved_by, type, title, content, entity_type, entity_id, status, comments, created_at, updated_at,
+    requester:users!approvals_requester_id_fkey(name, email),
+    approver:users!approvals_approved_by_fkey(name, email),
+    project:projects!inner(name, company_id, engineer_id, members:project_members(user_id))
+`;
+
+/**
+ * Requests waiting for a decision, oldest first so nothing is left to rot.
+ * The waiting queue stays small in practice, so it is loaded whole and
+ * filtered on the page.
+ */
+export function useApprovalQueue(companyId?: string) {
+    return useQuery({
+        queryKey: ['approvals', 'queue', companyId],
+        queryFn: async () => {
+            let q = supabase.from('approvals').select(LIST_SELECT).eq('status', 'pending').order('created_at', { ascending: true });
+            if (companyId && companyId !== 'all') q = q.eq('project.company_id', companyId);
+            const { data, error } = await q;
+            if (error) throw error;
+            return (data ?? []) as unknown as Approval[];
+        },
+    });
+}
+
+export const HISTORY_PAGE = 20;
+
+/** Decided requests, newest first, a page at a time with the filters applied in the database. */
+export function useApprovalHistory(opts: { companyId?: string; status: 'all' | 'approved' | 'rejected'; kind: 'all' | ApprovalKind; search: string; page: number }) {
+    const { companyId, status, kind, search, page } = opts;
+    return useQuery({
+        queryKey: ['approvals', 'history', companyId, status, kind, search, page],
+        placeholderData: prev => prev,
+        queryFn: async () => {
+            let q = supabase.from('approvals').select(LIST_SELECT, { count: 'exact' })
+                .neq('status', 'pending')
+                .order('updated_at', { ascending: false, nullsFirst: false })
+                .order('created_at', { ascending: false })
+                .range(page * HISTORY_PAGE, page * HISTORY_PAGE + HISTORY_PAGE - 1);
+            if (companyId && companyId !== 'all') q = q.eq('project.company_id', companyId);
+            if (status !== 'all') q = q.eq('status', status);
+            if (kind === 'task') q = q.eq('entity_type', 'task');
+            else if (kind === 'project_completion') q = q.eq('entity_type', 'project_completion');
+            else if (kind === 'other') q = q.not('entity_type', 'in', '(task,project_completion)');
+            // Characters PostgREST treats as syntax inside or() are dropped.
+            const term = search.trim().replace(/[,()*%\\]/g, ' ').trim();
+            if (term) q = q.or(`title.ilike.*${term}*,content.ilike.*${term}*,comments.ilike.*${term}*`);
+            const { data, error, count } = await q;
+            if (error) throw error;
+            return { rows: (data ?? []) as unknown as Approval[], total: count ?? 0 };
+        },
+    });
+}
+
+/** Decisions in the last 30 days, for the page's summary. */
+export function useApprovalStats(companyId?: string) {
+    return useQuery({
+        queryKey: ['approvals', 'stats', companyId],
+        queryFn: async () => {
+            const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+            const count = async (status: 'approved' | 'rejected') => {
+                let q = supabase.from('approvals').select('id, project:projects!inner(company_id)', { count: 'exact', head: true })
+                    .eq('status', status).gte('updated_at', since);
+                if (companyId && companyId !== 'all') q = q.eq('project.company_id', companyId);
+                const { count: n, error } = await q;
+                if (error) throw error;
+                return n ?? 0;
+            };
+            const [approved, rejected] = await Promise.all([count('approved'), count('rejected')]);
+            return { approved, rejected };
+        },
+    });
+}
+
+/** The latest request to close a project, so its page can say where it stands. */
+export function useProjectCloseOutRequest(projectId: string) {
+    return useQuery({
+        queryKey: ['approvals', 'close-out', projectId],
+        enabled: !!projectId,
+        queryFn: async () => {
+            const { data, error } = await supabase.from('approvals')
+                .select('id, status, comments, content, created_at, updated_at, requester:users!approvals_requester_id_fkey(name, email), approver:users!approvals_approved_by_fkey(name, email)')
+                .eq('project_id', projectId).eq('entity_type', 'project_completion')
+                .order('created_at', { ascending: false }).limit(1).maybeSingle();
+            if (error) throw error;
+            return data as unknown as Pick<Approval, 'id' | 'status' | 'comments' | 'content' | 'created_at' | 'updated_at' | 'requester' | 'approver'> | null;
+        },
+    });
 }
 
 export interface CreateApprovalInput {
@@ -131,8 +234,9 @@ export function useProcessApproval() {
 
             if (fetchError) throw fetchError;
 
-            // Update the approval status
-            const updateData: Record<string, unknown> = { status };
+            // Update the approval status, and record who decided and when.
+            const { data: { user: decider } } = await supabase.auth.getUser();
+            const updateData: Record<string, unknown> = { status, approved_by: decider?.id ?? null, updated_at: new Date().toISOString() };
             if (comments !== undefined) updateData.comments = comments;
 
             const { data, error } = await supabase
@@ -148,26 +252,14 @@ export function useProcessApproval() {
 
             if (error) throw error;
 
-            // If approved and it's a stage transition, update the project status
-            if (status === 'approved' && approval.type === 'stage_transition' && approval.entity_type === 'project_completion') {
-                const currentStatus = approval.project?.status;
-                const nextStageMap: Record<string, string> = {
-                    'planning': 'active',
-                    'active': 'completed'
-                };
-                const nextStatus = nextStageMap[currentStatus];
-
-                if (nextStatus) {
-                    const { error: projectError } = await supabase
-                        .from('projects')
-                        .update({ status: nextStatus })
-                        .eq('id', approval.project_id);
-
-                    if (projectError) {
-                        console.error('Failed to update project status:', projectError);
-                        throw new Error('Approval updated but failed to update project status');
-                    }
-                }
+            // An approved close-out completes the project, whatever its status
+            // became while the request waited (active, on hold, …).
+            if (status === 'approved' && approval.entity_type === 'project_completion' && approval.project?.status !== 'completed') {
+                const { error: projectError } = await supabase
+                    .from('projects')
+                    .update({ status: 'completed' })
+                    .eq('id', approval.project_id);
+                if (projectError) throw new Error(`The approval was saved, but the project couldn’t be marked completed: ${projectError.message}`);
             }
 
             // A finished task: tell the owner on the task itself, and if it was

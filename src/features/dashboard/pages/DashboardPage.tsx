@@ -9,7 +9,9 @@ import { useTasks } from '@/features/tasks/hooks/useTasks';
 import { useDashboardStats, useRecentApprovals } from '../hooks/useDashboard';
 import { useRecentAuditLogs } from '@/features/audit/hooks/useAuditLog';
 import { useBrief } from '@/features/brief/hooks/useBrief';
-import { canApprove, canReadBrief } from '@/lib/permissions';
+import { canReadBrief } from '@/lib/permissions';
+import { useCan } from '@/hooks/usePermissions';
+import { canOpenPage } from '@/lib/pageAccess';
 import KpiTiles from '../components/KpiTiles';
 import WorkloadCard from '../components/WorkloadCard';
 import AttentionCard from '../components/AttentionCard';
@@ -34,10 +36,12 @@ export default function DashboardPage() {
     const { data: brief } = useBrief(selectedCompanyId);
     const { data: activity = [] } = useRecentAuditLogs(5);
     const { data: approvals = [] } = useRecentApprovals(5, selectedCompanyId);
+    const { can, mightDo } = useCan();
 
-    const isStaff = user?.role === 'employee';
+    // Company-wide totals follow the role's money permission, not any one project's.
+    const seesMoney = can('money.view');
     const readsBrief = canReadBrief(user);
-    const showApprovals = canApprove(user);
+    const showApprovals = canOpenPage('/approvals', user, { can, mightDo });
     const scopeName = scopeId ? companies.find(c => c.id === scopeId)?.name ?? 'your company' : 'all companies';
     const pending = approvals.filter(a => a.status === 'pending');
 
@@ -105,10 +109,10 @@ export default function DashboardPage() {
                         title="Projects with the most open work"
                         action={<Link to="/projects" className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-progress hover:underline dark:text-blue-300">All projects</Link>}
                     />
-                    <dl className={cn('grid border-t border-line dark:border-slate-800', isStaff ? 'grid-cols-2' : 'grid-cols-3')}>
+                    <dl className={cn('grid border-t border-line dark:border-slate-800', seesMoney ? 'grid-cols-3' : 'grid-cols-2')}>
                         <Figure label="Active projects" value={String(stats?.totalProjects ?? '–')} />
                         <Figure label="People" value={String(stats?.teamMembers ?? '–')} />
-                        {!isStaff && <Figure label="Contract value" value={stats ? formatCurrencyCompact(stats.totalRevenue || 0) : '–'} />}
+                        {seesMoney && <Figure label="Contract value" value={stats ? formatCurrencyCompact(stats.totalRevenue || 0) : '–'} />}
                     </dl>
                     <div className="overflow-x-auto">
                         <table className="w-full min-w-[600px] text-sm">

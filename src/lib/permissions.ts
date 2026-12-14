@@ -33,10 +33,12 @@ export function canAdminister(user: Actor): boolean {
     return user?.role === 'admin';
 }
 
-/** Accepts completed work and approves stage transitions. */
-export function canApprove(user: Actor): boolean {
-    return user?.role === 'admin' || user?.role === 'lead';
-}
+/*
+ * Creating, editing and deleting projects, choosing owners and teams, costs,
+ * close-out and sign-off are set by admins in Roles and permissions: ask
+ * `useCan()` (src/hooks/usePermissions.ts), which follows the same rule as the
+ * database. What each role can see stays fixed here.
+ */
 
 /** Roles that can be someone's manager. */
 export const MANAGER_ROLES: Role[] = ['lead', 'admin', 'executive'];

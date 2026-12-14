@@ -10,13 +10,25 @@ export interface Project {
     // 'scheduled' and 'bidding' arrive from the Baserow sync.
     status: 'active' | 'completed' | 'on_hold' | 'scheduled' | 'bidding';
     service_type: string | null;
+    /** Who the work is for. Synced from Baserow for mirrored projects. */
+    client: string | null;
     contract_value: number;
+    /** Total of the project's spent costs, kept by the database from project_costs. */
     actual_cost: number;
+    /** Planned cost. Null when no budget has been set. */
+    budget: number | null;
     expected_handover: string;
     start_date: string | null;
     created_by: string;
     created_at: string;
     updated_at: string;
+    /** Project owner: the person who runs it day to day. Leads oversee every project. */
+    engineer_id: string | null;
+    /** Set for projects mirrored from Baserow, which owns their owner and budget. */
+    baserow_id: number | null;
+    owner?: { id: string; name: string; deactivated_at?: string | null } | null;
+    /** People working on it alongside the owner. */
+    members?: ProjectMember[];
     company?: {
         name: string;
     };
@@ -25,6 +37,36 @@ export interface Project {
         email: string;
     };
     tasks?: { id: string; title: string; stage: string }[];
+}
+
+/**
+ * The database doesn't hand out contract value, budget or actual cost with the
+ * project (20261215180000_lock_down_project_money.sql): they come from the
+ * project_money view, which has a row only where this person may see the
+ * money. So projects are read by these columns, and the money merged in; with
+ * no money row the figures read as 0 / none.
+ */
+export const PROJECT_COLUMNS = 'id, name, description, company_id, status, expected_handover, created_by, created_at, updated_at, start_date, service_type, baserow_id, client, tender_stage, progress_percent, baserow_engineer_id, engineer_id, archived_at, is_sample';
+
+export interface ProjectMoney { project_id: string; company_id: string; archived_at: string | null; contract_value: number; budget: number | null; actual_cost: number }
+
+/** The money of the projects this person may see it for, by project id. */
+export async function fetchProjectMoney(projectId?: string): Promise<Map<string, ProjectMoney>> {
+    let q = supabase.from('project_money').select('project_id, company_id, archived_at, contract_value, budget, actual_cost');
+    if (projectId) q = q.eq('project_id', projectId);
+    const { data, error } = await q;
+    if (error) throw error;
+    return new Map((data as ProjectMoney[] ?? []).map(m => [m.project_id, m]));
+}
+
+export function withMoney<T extends { id: string }>(p: T, money: Map<string, ProjectMoney>): T & Pick<Project, 'contract_value' | 'budget' | 'actual_cost'> {
+    const m = money.get(p.id);
+    return { ...p, contract_value: m ? Number(m.contract_value) || 0 : 0, budget: m?.budget == null ? null : Number(m.budget), actual_cost: m ? Number(m.actual_cost) || 0 : 0 };
+}
+
+export interface ProjectMember {
+    user_id: string;
+    user: { id: string; name: string; role: string; deactivated_at: string | null } | null;
 }
 
 export interface CreateProjectInput {
@@ -36,6 +78,9 @@ export interface CreateProjectInput {
     expected_handover: string;
     start_date?: string;
     status?: Project['status'];
+    engineer_id?: string | null;
+    budget?: number | null;
+    client?: string | null;
 }
 
 /**
@@ -49,9 +94,11 @@ export function useProjects(companyId?: string, includeArchived = false) {
             let query = supabase
                 .from('projects')
                 .select(`
-          *,
+          ${PROJECT_COLUMNS},
           company:companies(name),
           creator:users!projects_created_by_fkey(name),
+          owner:users!projects_engineer_id_fkey(id, name, deactivated_at),
+          members:project_members(user_id, user:users!project_members_user_id_fkey(id, name, role, deactivated_at)),
           tasks!tasks_project_id_fkey(id, title, stage)
         `)
                 .order('created_at', { ascending: false });
@@ -69,9 +116,9 @@ export function useProjects(companyId?: string, includeArchived = false) {
                 query = query.eq('company_id', companyId);
             }
 
-            const { data, error } = await query;
+            const [{ data, error }, money] = await Promise.all([query, fetchProjectMoney()]);
             if (error) throw error;
-            return data as Project[];
+            return (data as unknown as Project[]).map(p => withMoney(p, money));
         },
     });
 }
@@ -84,16 +131,18 @@ export function useProject(id: string) {
             const { data, error } = await supabase
                 .from('projects')
                 .select(`
-          *,
+          ${PROJECT_COLUMNS},
           company:companies(name),
           creator:users!projects_created_by_fkey(name, email),
+          owner:users!projects_engineer_id_fkey(id, name, deactivated_at),
+          members:project_members(user_id, user:users!project_members_user_id_fkey(id, name, role, deactivated_at)),
           tasks!tasks_project_id_fkey(id, title, stage)
         `)
                 .eq('id', id)
                 .single();
 
             if (error) throw error;
-            return data as Project;
+            return withMoney(data as unknown as Project, await fetchProjectMoney(id));
         },
         enabled: !!id,
     });
@@ -114,7 +163,8 @@ export function useCreateProject() {
                     ...input,
                     created_by: user.id,
                 })
-                .select()
+                // Only the id: the whole row includes the money columns, which aren't readable.
+                .select('id')
                 .single();
 
             if (error) throw error;
@@ -136,7 +186,7 @@ export function useUpdateProject(id: string) {
                 .from('projects')
                 .update(input)
                 .eq('id', id)
-                .select()
+                .select('id')
                 .single();
 
             if (error) throw error;

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '@/lib/supabase';
 import { Link } from 'react-router-dom';
 import { Ban, Check, Copy, KeyRound, ListChecks, Mail, MessageSquareText, Network, RotateCcw, UserPlus } from 'lucide-react';
 import { DialogShell } from '@/components/ui/dialog-shell';
@@ -23,12 +25,32 @@ interface Props {
     onManagerChanged: () => void;
 }
 
+/** Live projects someone owns or is on the team of, so deactivating them doesn't strand a project. */
+function useProjectsHeldBy(userId: string | undefined, enabled: boolean) {
+    return useQuery({
+        queryKey: ['projects-held-by', userId],
+        enabled: enabled && !!userId,
+        queryFn: async () => {
+            const [owned, team] = await Promise.all([
+                supabase.from('projects').select('id, name').eq('engineer_id', userId!).neq('status', 'completed').is('archived_at', null),
+                supabase.from('project_members').select('project:projects!inner(id, name, status, archived_at)').eq('user_id', userId!)
+                    .neq('project.status', 'completed').is('project.archived_at', null),
+            ]);
+            return {
+                owned: (owned.data ?? []) as { id: string; name: string }[],
+                team: ((team.data ?? []) as unknown as { project: { id: string; name: string } }[]).map(r => r.project),
+            };
+        },
+    });
+}
+
 export default function PersonPanel({ person: p, onClose, onInvite, canInvite, isSelf, canManageAccess, onAccessChanged, people, managerChoices, onManagerChanged }: Props) {
     const [copied, setCopied] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const [accessError, setAccessError] = useState<string | null>(null);
     const [done, setDone] = useState<string | null>(null);
+    const { data: held } = useProjectsHeldBy(p?.id, confirming);
     if (!p) return null;
     const deactivated = p.access === 'deactivated';
 
@@ -169,6 +191,10 @@ export default function PersonPanel({ person: p, onClose, onInvite, canInvite, i
                                 <ul className="mt-1.5 space-y-0.5 text-[13px] text-red-900 dark:text-red-100">
                                     <li>· They are signed out and cannot sign in again.</li>
                                     {p.open > 0 && <li>· They still own <span className="font-semibold">{p.open} open {p.open === 1 ? 'task' : 'tasks'}</span>{p.overdue ? `, ${p.overdue} overdue` : ''}. Reassign {p.open === 1 ? 'it' : 'them'} so nothing is stranded.</li>}
+                                    {!!held?.owned.length && (
+                                        <li>· They own <span className="font-semibold">{held.owned.length} live {held.owned.length === 1 ? 'project' : 'projects'}</span> ({held.owned.slice(0, 3).map(x => x.name).join(', ')}{held.owned.length > 3 ? '…' : ''}). Hand {held.owned.length === 1 ? 'it' : 'them'} over from the project page; until then the project is flagged.</li>
+                                    )}
+                                    {!!held?.team.length && <li>· They’re on the team of {held.team.length} {held.team.length === 1 ? 'project' : 'projects'}; they stay listed as having left.</li>}
                                     <li>· You can restore access at any time.</li>
                                 </ul>
                                 <div className="mt-3 flex gap-2">

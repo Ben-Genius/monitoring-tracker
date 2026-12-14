@@ -1,29 +1,32 @@
 import { useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, CheckSquare, FolderKanban, BarChart3, Settings, Users, LogOut, X, Sunrise, BadgeCheck, ListChecks, Users2, ScrollText } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, FolderKanban, BarChart3, Settings, Users, LogOut, X, Sunrise, BadgeCheck, ListChecks, Users2, ScrollText, ShieldCheck } from 'lucide-react';
 import InstallAppButton from './InstallAppButton';
 import { cn, getCompanyTheme, DEFAULT_BRAND_COLOR } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCompanyStore } from '@/hooks/useCompanyStore';
 import { useCompanies } from '@/features/projects/hooks/useProjects';
 import ThemeToggle from '@/components/ThemeToggle';
-import { canReadBrief, canApprove, canAdminister, canReportWork, canSeeWorkload, canReadAudit } from '@/lib/permissions';
+import { canOpenPage } from '@/lib/pageAccess';
+import { useCan } from '@/hooks/usePermissions';
 import { roleLabel } from '@/lib/roles';
 import { prefetchRoute } from '@/lib/routeChunks';
 
 // Pipeline (sales deals) and Reports (placeholder cards) were removed: neither
 // serves project accountability. Their code is still in src/features.
+// Each entry shows only to people who may open it (src/lib/pageAccess.ts).
 const NAV = [
-    { name: 'Morning brief', href: '/brief', icon: Sunrise, show: canReadBrief },
+    { name: 'Morning brief', href: '/brief', icon: Sunrise },
     { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
     { name: 'Projects', href: '/projects', icon: FolderKanban },
-    { name: 'My work', href: '/my-work', icon: ListChecks, show: canReportWork },
+    { name: 'My work', href: '/my-work', icon: ListChecks },
     { name: 'Tasks', href: '/tasks', icon: CheckSquare },
-    { name: 'Workload', href: '/workload', icon: Users2, show: canSeeWorkload },
+    { name: 'Workload', href: '/workload', icon: Users2 },
     { name: 'Analytics', href: '/analytics', icon: BarChart3 },
-    { name: 'Approvals', href: '/approvals', icon: BadgeCheck, show: canApprove },
-    { name: 'People', href: '/users', icon: Users, show: canAdminister },
-    { name: 'Audit trail', href: '/audit', icon: ScrollText, show: canReadAudit },
+    { name: 'Approvals', href: '/approvals', icon: BadgeCheck },
+    { name: 'People', href: '/users', icon: Users },
+    { name: 'Audit trail', href: '/audit', icon: ScrollText },
+    { name: 'Roles and permissions', href: '/permissions', icon: ShieldCheck },
     { name: 'Settings', href: '/settings', icon: Settings },
 ];
 
@@ -37,7 +40,8 @@ export default function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
     const { user, signOut } = useAuth();
     const { selectedCompanyId } = useCompanyStore();
     const { data: companies = [] } = useCompanies();
-    const nav = useMemo(() => NAV.filter(i => !i.show || i.show(user)), [user]);
+    const { can, mightDo } = useCan();
+    const nav = useMemo(() => NAV.filter(i => canOpenPage(i.href, user, { can, mightDo })), [user, can, mightDo]);
 
     const companyName = selectedCompanyId === 'all' ? '' : companies.find(c => c.id === selectedCompanyId)?.name ?? '';
     const accent = companyName ? getCompanyTheme(companyName).primary : DEFAULT_BRAND_COLOR;

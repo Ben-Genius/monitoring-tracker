@@ -7,8 +7,8 @@ import { STATUS_LABEL, type ProjectRow } from '../utils/projectRow';
 export default function ProjectCard({ project: p, showCompany }: { project: ProjectRow; showCompany: boolean }) {
     const meta = [
         p.service_type && p.service_type.charAt(0).toUpperCase() + p.service_type.slice(1),
+        p.owner_name ? `Owner: ${p.owner_label}${p.members?.length ? ` +${p.members.length}` : ''}` : 'No owner yet',
         p.start_date && `Started ${formatDate(p.start_date)}`,
-        p.creator?.name && `Created by ${p.creator.name}`,
     ].filter(Boolean) as string[];
 
     return (
@@ -37,14 +37,23 @@ export default function ProjectCard({ project: p, showCompany }: { project: Proj
             <p className={cn('mt-1 h-[18px] truncate text-[12.5px] leading-[18px]', tx.muted)}>{meta.join(' · ')}</p>
 
             <dl className="mt-4 grid grid-cols-3 gap-3 border-y border-line py-3 dark:border-slate-800">
-                {Number(p.contract_value) > 0
-                    ? <Figure label="Contract" value={formatCurrencyCompact(Number(p.contract_value))} />
-                    : <Figure label="Contract" value="Not set" tone="faint" />}
-                <Figure
-                    label="Margin"
-                    value={p.margin === null ? 'No cost yet' : `${p.margin.toFixed(1)}%`}
-                    tone={p.margin === null ? 'faint' : p.margin < 0 ? 'danger' : 'ink'}
-                />
+                {p.money_visible ? (
+                    <>
+                        {Number(p.contract_value) > 0
+                            ? <Figure label="Contract" value={formatCurrencyCompact(Number(p.contract_value))} />
+                            : <Figure label="Contract" value="Not set" tone="faint" />}
+                        <Figure
+                            label="Margin"
+                            value={p.margin === null ? 'No cost yet' : `${p.margin.toFixed(1)}%`}
+                            tone={p.margin === null ? 'faint' : p.margin < 0 ? 'danger' : 'ink'}
+                        />
+                    </>
+                ) : (
+                    <>
+                        <Figure label="Progress" value={p.total_tasks ? `${p.progress}%` : 'No tasks'} tone={p.total_tasks ? 'ink' : 'faint'} />
+                        <Figure label="Open tasks" value={String(p.open_tasks)} tone={p.open_tasks ? 'ink' : 'faint'} />
+                    </>
+                )}
                 <Figure label="Handover" value={p.expected_handover ? formatDate(p.expected_handover) : 'Not set'} tone={p.expected_handover ? 'ink' : 'faint'} />
             </dl>
 
