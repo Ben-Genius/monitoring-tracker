@@ -11,13 +11,13 @@ import type { Role } from './permissions';
 
 export type PermissionKey =
     | 'project.create' | 'project.edit' | 'project.delete' | 'project.move_company'
-    | 'project.assign_owner' | 'project.manage_team' | 'costs.record' | 'money.view'
+    | 'project.assign_owner' | 'project.manage_team' | 'costs.record' | 'costs.approve' | 'money.view'
     | 'project.request_close_out' | 'project.complete' | 'approvals.decide';
 
-/** Who a permission is granted to: a role, or a relationship to the project. */
-export type Grantee = Exclude<Role, 'admin'> | 'owner' | 'member';
+/** Who a permission is granted to: a role, or a relationship to the project or task. */
+export type Grantee = Exclude<Role, 'admin'> | 'owner' | 'member' | 'assignee';
 
-export const GRANTEES: Grantee[] = ['executive', 'pa', 'lead', 'employee', 'owner', 'member'];
+export const GRANTEES: Grantee[] = ['executive', 'pa', 'lead', 'employee', 'owner', 'member', 'assignee'];
 
 export const GRANTEE_LABEL: Record<Grantee, string> = {
     executive: 'Executive',
@@ -26,6 +26,7 @@ export const GRANTEE_LABEL: Record<Grantee, string> = {
     employee: 'Staff',
     owner: 'Project owner',
     member: 'Team member',
+    assignee: 'Task assignee',
 };
 
 export const GRANTEE_HINT: Record<Grantee, string> = {
@@ -35,6 +36,7 @@ export const GRANTEE_HINT: Record<Grantee, string> = {
     employee: 'Their own work',
     owner: 'On projects they own',
     member: 'On projects they’re on',
+    assignee: 'On tasks they’re assigned',
 };
 
 export interface CatalogueEntry {
@@ -70,7 +72,8 @@ export const DEFAULT_CATALOGUE: CatalogueEntry[] = [
     { key: 'project.assign_owner', area: 'People on projects', label: 'Choose the project owner', description: '', sort: 50, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner'], default_roles: ['pa', 'lead'] },
     { key: 'project.manage_team', area: 'People on projects', label: 'Add and remove team members', description: '', sort: 60, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner'], default_roles: ['pa', 'lead', 'owner'] },
     { key: 'money.view', area: 'Costs', label: 'See contract values, budgets and costs', description: '', sort: 65, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member'], default_roles: ['executive', 'pa', 'lead', 'owner', 'member'] },
-    { key: 'costs.record', area: 'Costs', label: 'Record and edit costs', description: '', sort: 70, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member'], default_roles: ['lead', 'owner', 'member'] },
+    { key: 'costs.record', area: 'Costs', label: 'Record and edit costs', description: '', sort: 70, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member', 'assignee'], default_roles: ['lead', 'owner', 'member', 'assignee'] },
+    { key: 'costs.approve', area: 'Costs', label: 'Approve large costs', description: '', sort: 75, applies_to: ['executive', 'pa', 'lead', 'owner'], default_roles: ['lead'] },
     { key: 'project.request_close_out', area: 'Sign-off', label: 'Ask to close out a project', description: '', sort: 80, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member'], default_roles: ['lead', 'owner', 'member'] },
     { key: 'project.complete', area: 'Sign-off', label: 'Close out and reopen projects', description: '', sort: 90, applies_to: ['executive', 'pa', 'lead', 'owner'], default_roles: ['lead'] },
     { key: 'approvals.decide', area: 'Sign-off', label: 'Sign off finished tasks', description: '', sort: 100, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner'], default_roles: ['lead'] },
@@ -114,11 +117,33 @@ export function decide(settings: PermissionSettings, user: PermissionActor, perm
     return false;
 }
 
+export type PermissionTask = {
+    assignee_id?: string | null;
+    assignees?: { user_id: string }[] | null;
+} | null | undefined;
+
+/** Is this person assigned to the task, as its lead or a helper? Mirrors private.assigned_to(). */
+export function isAssigned(user: PermissionActor, task: PermissionTask): boolean {
+    if (!user || !task) return false;
+    return task.assignee_id === user.id || !!task.assignees?.some(a => a.user_id === user.id);
+}
+
+/**
+ * May this person do `perm` on something tied to `task` (on `project`)?
+ * Their project-level permission, or the task assignee one if they're on the
+ * task. Mirrors the costs rules (private.can() or private.assignee_can()).
+ */
+export function decideOnTask(settings: PermissionSettings, user: PermissionActor, perm: PermissionKey, project: PermissionProject, task: PermissionTask): boolean {
+    if (decide(settings, user, perm, project)) return true;
+    return !!user && !user.deactivated_at && isAssigned(user, task) && roleAllows(settings, 'assignee', perm);
+}
+
 /**
  * Could this person do `perm` on at least some project? For deciding whether to
  * show a page or menu entry before a particular project is in view.
  */
 export function mightDo(settings: PermissionSettings, user: PermissionActor, perm: PermissionKey): boolean {
     if (!user || user.deactivated_at) return false;
-    return roleAllows(settings, user.role, perm) || roleAllows(settings, 'owner', perm) || roleAllows(settings, 'member', perm);
+    return roleAllows(settings, user.role, perm) || roleAllows(settings, 'owner', perm) || roleAllows(settings, 'member', perm)
+        || roleAllows(settings, 'assignee', perm);
 }

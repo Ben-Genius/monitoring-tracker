@@ -64,7 +64,7 @@ INSERT INTO project_members (project_id, user_id) VALUES
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-000000000051');
 SET LOCAL ROLE authenticated;
-SELECT tests.check('everyone can read the catalogue', (SELECT count(*) FROM permission_catalogue) = 11);
+SELECT tests.check('everyone can read the catalogue', (SELECT count(*) FROM permission_catalogue) = 12);
 SELECT tests.check('by default staff cannot create projects', NOT private.can('project.create'));
 SELECT tests.check('by default the owner can edit their project', private.can('project.edit', 'd0000000-0000-4000-8000-000000000001'));
 SELECT tests.check('by default the owner cannot close it out directly', NOT private.can('project.complete', 'd0000000-0000-4000-8000-000000000001'));

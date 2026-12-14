@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
-    DEFAULT_SETTINGS, decide, mightDo,
-    type CatalogueEntry, type Grantee, type PermissionKey, type PermissionProject, type PermissionSettings, type RoleOverride,
+    DEFAULT_SETTINGS, decide, decideOnTask, mightDo,
+    type CatalogueEntry, type Grantee, type PermissionKey, type PermissionProject, type PermissionSettings, type PermissionTask, type RoleOverride,
 } from '@/lib/rolePermissions';
 
 const KEY = ['role-permissions'] as const;
@@ -49,10 +49,14 @@ export function useCan() {
         (perm: PermissionKey, project?: PermissionProject) => decide(settings, user, perm, project),
         [settings, user],
     );
+    const canOnTask = useCallback(
+        (perm: PermissionKey, project: PermissionProject, task: PermissionTask) => decideOnTask(settings, user, perm, project, task),
+        [settings, user],
+    );
     const might = useCallback((perm: PermissionKey) => mightDo(settings, user, perm), [settings, user]);
     // False until the organisation's settings arrive (or fail, leaving the defaults).
     const ready = !!user && (!isPending || isError);
-    return useMemo(() => ({ can, mightDo: might, ready }), [can, might, ready]);
+    return useMemo(() => ({ can, canOnTask, mightDo: might, ready }), [can, canOnTask, might, ready]);
 }
 
 export interface PermissionChange { role: Grantee; permission: PermissionKey; allowed: boolean }
