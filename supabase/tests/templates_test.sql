@@ -75,7 +75,8 @@ SELECT tests.check('owners and progress are not copied into the template',
 -- ── Starting a new project from it ─────────────────────────────────────────
 CREATE TEMP TABLE p_id AS SELECT create_project_from_template((SELECT id FROM t_id), 'Warehouse B', 'a1000000-0000-4000-8000-000000000001', '2027-01-10', 250000) AS id;
 SELECT tests.check('the new project starts on its own date, handover at the last milestone',
-  (SELECT start_date = '2027-01-10' AND expected_handover = '2027-02-24' AND contract_value = 250000 FROM projects WHERE id = (SELECT id FROM p_id)));
+  (SELECT start_date = '2027-01-10' AND expected_handover = '2027-02-24' FROM projects WHERE id = (SELECT id FROM p_id))
+  AND (SELECT contract_value = 250000 FROM project_money WHERE project_id = (SELECT id FROM p_id)));
 SELECT tests.check('tasks are shifted to the new dates, unassigned and not started',
   (SELECT jsonb_agg(jsonb_build_array(title, start_date, due_date) ORDER BY start_date) FROM tasks WHERE project_id = (SELECT id FROM p_id))
     = '[["Site survey", "2027-01-10", "2027-01-14"], ["Foundations", "2027-01-15", "2027-01-29"], ["Roof", "2027-01-30", null]]'

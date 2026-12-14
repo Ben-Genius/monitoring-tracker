@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { fetchProjectMoney, withMoney } from '@/features/projects/hooks/useProjects';
 import { useQuery } from '@tanstack/react-query';
 
 export interface DashboardStats {
@@ -59,7 +60,7 @@ export function useDashboardStats(companyId?: string) {
             // Get total projects
             let projectsQuery = supabase
                 .from('projects')
-                .select('*', { count: 'exact', head: true })
+                .select('id', { count: 'exact', head: true })
                 .is('archived_at', null);
 
             if (companyId && companyId !== 'all') {
@@ -89,9 +90,9 @@ export function useDashboardStats(companyId?: string) {
             }
             const { count: teamMembers } = await usersQuery;
 
-            // Get total revenue
+            // Total contract value: from project_money, so it counts only projects whose money this person may see.
             let revenueQuery = supabase
-                .from('projects')
+                .from('project_money')
                 .select('contract_value')
                 .is('archived_at', null);
 
@@ -244,8 +245,6 @@ export function useRecentProjects(limit = 3, companyId?: string) {
                 .select(`
           id,
           name,
-          contract_value,
-          actual_cost,
           expected_handover,
           company:companies(name)
         `)
@@ -255,13 +254,14 @@ export function useRecentProjects(limit = 3, companyId?: string) {
                 query = query.eq('company_id', companyId);
             }
 
-            const { data, error } = await query
-                .order('created_at', { ascending: false })
-                .limit(limit);
+            const [{ data, error }, money] = await Promise.all([
+                query.order('created_at', { ascending: false }).limit(limit),
+                fetchProjectMoney(),
+            ]);
 
             if (error) throw error;
 
-            return data?.map((project: any) => {
+            return data?.map(p => withMoney(p, money)).map((project: any) => {
                 const profit = project.contract_value - project.actual_cost;
                 const profitability = project.contract_value > 0 ? (profit / project.contract_value) * 100 : 0;
 

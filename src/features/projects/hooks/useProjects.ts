@@ -39,6 +39,31 @@ export interface Project {
     tasks?: { id: string; title: string; stage: string }[];
 }
 
+/**
+ * The database doesn't hand out contract value, budget or actual cost with the
+ * project (20261215180000_lock_down_project_money.sql): they come from the
+ * project_money view, which has a row only where this person may see the
+ * money. So projects are read by these columns, and the money merged in; with
+ * no money row the figures read as 0 / none.
+ */
+export const PROJECT_COLUMNS = 'id, name, description, company_id, status, expected_handover, created_by, created_at, updated_at, start_date, service_type, baserow_id, client, tender_stage, progress_percent, baserow_engineer_id, engineer_id, archived_at, is_sample';
+
+export interface ProjectMoney { project_id: string; company_id: string; archived_at: string | null; contract_value: number; budget: number | null; actual_cost: number }
+
+/** The money of the projects this person may see it for, by project id. */
+export async function fetchProjectMoney(projectId?: string): Promise<Map<string, ProjectMoney>> {
+    let q = supabase.from('project_money').select('project_id, company_id, archived_at, contract_value, budget, actual_cost');
+    if (projectId) q = q.eq('project_id', projectId);
+    const { data, error } = await q;
+    if (error) throw error;
+    return new Map((data as ProjectMoney[] ?? []).map(m => [m.project_id, m]));
+}
+
+export function withMoney<T extends { id: string }>(p: T, money: Map<string, ProjectMoney>): T & Pick<Project, 'contract_value' | 'budget' | 'actual_cost'> {
+    const m = money.get(p.id);
+    return { ...p, contract_value: m ? Number(m.contract_value) || 0 : 0, budget: m?.budget == null ? null : Number(m.budget), actual_cost: m ? Number(m.actual_cost) || 0 : 0 };
+}
+
 export interface ProjectMember {
     user_id: string;
     user: { id: string; name: string; role: string; deactivated_at: string | null } | null;
@@ -69,7 +94,7 @@ export function useProjects(companyId?: string, includeArchived = false) {
             let query = supabase
                 .from('projects')
                 .select(`
-          *,
+          ${PROJECT_COLUMNS},
           company:companies(name),
           creator:users!projects_created_by_fkey(name),
           owner:users!projects_engineer_id_fkey(id, name, deactivated_at),
@@ -91,9 +116,9 @@ export function useProjects(companyId?: string, includeArchived = false) {
                 query = query.eq('company_id', companyId);
             }
 
-            const { data, error } = await query;
+            const [{ data, error }, money] = await Promise.all([query, fetchProjectMoney()]);
             if (error) throw error;
-            return data as Project[];
+            return (data as unknown as Project[]).map(p => withMoney(p, money));
         },
     });
 }
@@ -106,7 +131,7 @@ export function useProject(id: string) {
             const { data, error } = await supabase
                 .from('projects')
                 .select(`
-          *,
+          ${PROJECT_COLUMNS},
           company:companies(name),
           creator:users!projects_created_by_fkey(name, email),
           owner:users!projects_engineer_id_fkey(id, name, deactivated_at),
@@ -117,7 +142,7 @@ export function useProject(id: string) {
                 .single();
 
             if (error) throw error;
-            return data as Project;
+            return withMoney(data as unknown as Project, await fetchProjectMoney(id));
         },
         enabled: !!id,
     });
@@ -138,7 +163,8 @@ export function useCreateProject() {
                     ...input,
                     created_by: user.id,
                 })
-                .select()
+                // Only the id: the whole row includes the money columns, which aren't readable.
+                .select('id')
                 .single();
 
             if (error) throw error;
@@ -160,7 +186,7 @@ export function useUpdateProject(id: string) {
                 .from('projects')
                 .update(input)
                 .eq('id', id)
-                .select()
+                .select('id')
                 .single();
 
             if (error) throw error;

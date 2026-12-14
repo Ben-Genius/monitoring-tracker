@@ -26,7 +26,8 @@ export function useProjectReadiness(projectId: string, enabled = true) {
         staleTime: 15_000,
         queryFn: async (): Promise<Readiness> => {
             const [projectR, tasksR, msR, costsR] = await Promise.all([
-                supabase.from('projects').select('contract_value, budget, actual_cost').eq('id', projectId).single(),
+                // No row when this person may not see the money: the money checks then read as clear (and aren't shown).
+                supabase.from('project_money').select('contract_value, budget, actual_cost').eq('project_id', projectId).maybeSingle(),
                 supabase.from('tasks').select('title, stage').eq('project_id', projectId).is('archived_at', null),
                 supabase.from('milestones').select('status').eq('project_id', projectId),
                 supabase.from('project_costs').select('amount, status').eq('project_id', projectId),
@@ -38,7 +39,7 @@ export function useProjectReadiness(projectId: string, enabled = true) {
             const open = tasks.filter(t => t.stage !== 'completed');
             const blocked = open.filter(t => t.stage === 'blockers');
             const msOpen = ms.filter(m => m.status !== 'completed' && m.status !== 'cancelled').length;
-            const money = summariseCosts(projectR.data, costsR.error ? undefined : costs);
+            const money = summariseCosts(projectR.data ?? { contract_value: 0, budget: null, actual_cost: 0 }, costsR.error ? undefined : costs);
 
             const gaps: string[] = [];
             if (blocked.length) gaps.push(`${blocked.length} ${blocked.length === 1 ? 'task is' : 'tasks are'} blocked`);

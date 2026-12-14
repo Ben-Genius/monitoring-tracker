@@ -225,4 +225,38 @@ SELECT tests.check('an admin can hide the money from team members',
   NOT EXISTS (SELECT 1 FROM project_costs WHERE title = 'Panels'));
 RESET ROLE;
 
+-- ── The money columns are locked down ──────────────────────────────────────
+-- (Team members were just stopped from seeing money above.)
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000052');
+SET LOCAL ROLE authenticated;
+SELECT tests.refused('nobody reads contract value straight from projects',
+  $$SELECT contract_value FROM projects LIMIT 1$$);
+SELECT tests.refused('…nor budget', $$SELECT budget FROM projects LIMIT 1$$);
+SELECT tests.check('the rest of the project is still readable',
+  (SELECT name FROM projects WHERE id = 'd0000000-0000-4000-8000-000000000001') = 'Solar Farm');
+SELECT tests.check('a team member without the money permission gets no money row',
+  NOT EXISTS (SELECT 1 FROM project_money));
+SELECT tests.check('…and no history entries with amounts',
+  NOT EXISTS (SELECT 1 FROM audit_log WHERE summary LIKE 'Cost "%' OR changes ? 'contract_value'));
+RESET ROLE;
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000051');
+SET LOCAL ROLE authenticated;
+SELECT tests.check('the owner sees their own project''s money only',
+  (SELECT array_agg(project_id) FROM project_money) = ARRAY['d0000000-0000-4000-8000-000000000001']::uuid[]);
+RESET ROLE;
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000011');
+SET LOCAL ROLE authenticated;
+SELECT tests.check('a lead sees the money of every project in their company',
+  (SELECT count(*) FROM project_money WHERE company_id = 'c1000000-0000-4000-8000-000000000001') = 3
+  AND (SELECT contract_value FROM project_money WHERE project_id = 'd0000000-0000-4000-8000-000000000003') = 9000);
+SELECT tests.check('…but not another company''s', NOT EXISTS (SELECT 1 FROM project_money WHERE company_id <> 'c1000000-0000-4000-8000-000000000001'));
+SELECT tests.check('…and sees history entries with amounts', EXISTS (SELECT 1 FROM audit_log WHERE summary LIKE 'Cost "%'));
+UPDATE projects SET contract_value = 9500 WHERE id = 'd0000000-0000-4000-8000-000000000003';
+SELECT tests.check('whoever may edit a project can still set its contract value',
+  (SELECT contract_value FROM project_money WHERE project_id = 'd0000000-0000-4000-8000-000000000003') = 9500);
+RESET ROLE;
+
 ROLLBACK;
