@@ -1,5 +1,6 @@
 -- Demo organisation for showing Commit: "Tema Demo Holdings", two companies,
--- eleven people (five with logins, one per role), six projects and work in
+-- eleven people (five with logins, one per role), six projects with owners
+-- and itemised costs (one running over budget), and work in
 -- every state the app cares about: overdue, due today, blocked, not accepted,
 -- waiting on another task, finished with proof and waiting for sign-off.
 -- Dates are relative to today, so the demo always looks current.
@@ -67,28 +68,52 @@ INSERT INTO public.projects (id, name, description, company_id, status, service_
                              start_date, expected_handover, progress_percent, created_by, engineer_id, created_at) VALUES
   ('d1000000-0000-4000-8000-000000000001', 'Jubilee Field Supply Vessel Charter',
    'Two platform supply vessels on 12-month charter: crewing, certification and monthly reporting to the operator.',
-   :'marine', 'active', 'logistics', 'Offshore operator (demo)', 4200000, 1650000, 4000000,
+   :'marine', 'active', 'logistics', 'Offshore operator (demo)', 4200000, 0, 4000000,
    current_date - 120, current_date + 240, 45, :'lead_id', :'lead_id', now() - interval '120 days'),
   ('d1000000-0000-4000-8000-000000000002', 'OCTP Crew Change Logistics',
    'Fortnightly crew changes for the OCTP field: flights, helicopter slots, medicals and PPE.',
-   :'marine', 'active', 'manpower', 'Offshore operator (demo)', 1350000, 610000, 1300000,
-   current_date - 75, current_date + 105, 55, :'lead_id', :'lead_id', now() - interval '75 days'),
+   :'marine', 'active', 'manpower', 'Offshore operator (demo)', 1350000, 0, 1300000,
+   current_date - 75, current_date + 105, 55, :'lead_id', :'staff_id', now() - interval '75 days'),
   ('d1000000-0000-4000-8000-000000000003', 'Takoradi Port Warehouse Fit-out',
    'Racking, fire suppression and a bonded area for the Takoradi base.',
    :'marine', 'scheduled', 'construction', 'Internal', 780000, 0, 800000,
    current_date + 14, current_date + 120, 0, :'lead_id', :'lead_id', now() - interval '10 days'),
   ('d1000000-0000-4000-8000-000000000004', 'Tema LPG Depot Maintenance',
    'Quarterly shutdown maintenance: valves, pumps and safety certification.',
-   :'energy', 'active', 'energy', 'LPG depot (demo)', 950000, 420000, 900000,
+   :'energy', 'active', 'energy', 'LPG depot (demo)', 950000, 0, 900000,
    current_date - 40, current_date + 20, 60, :'yaw', :'yaw', now() - interval '40 days'),
   ('d1000000-0000-4000-8000-000000000005', 'Northern Grid Transformer Delivery',
    'Heavy-haul of six 40 MVA transformers from Tema to Tamale and Bolgatanga substations.',
-   :'energy', 'active', 'logistics', 'Grid company (demo)', 2600000, 900000, 2500000,
-   current_date - 30, current_date + 60, 30, :'yaw', :'yaw', now() - interval '30 days'),
+   :'energy', 'active', 'logistics', 'Grid company (demo)', 2600000, 0, 2500000,
+   current_date - 30, current_date + 60, 30, :'yaw', :'kofi', now() - interval '30 days'),
   ('d1000000-0000-4000-8000-000000000006', 'Western Region Fuel Supply Tender',
    'Bid for a 3-year diesel and HFO supply contract to two thermal plants.',
    :'energy', 'bidding', 'energy', 'Thermal plants (demo)', 18000000, 0, NULL,
    current_date - 12, current_date + 30, 20, :'yaw', :'yaw', now() - interval '12 days');
+
+-- ── Costs ─────────────────────────────────────────────────────────────────
+-- Spent entries add up to each project's actual cost. The transformer job's
+-- second convoy is committed and takes it over budget.
+INSERT INTO public.project_costs (project_id, title, category, amount, status, incurred_on, supplier, reference, created_by) VALUES
+  ('d1000000-0000-4000-8000-000000000001', 'PSV charter hire, months 1–4',  'subcontractor', 1200000, 'spent',     current_date - 30,  'Vessel owner (demo)',   'INV-2291', :'lead_id'),
+  ('d1000000-0000-4000-8000-000000000001', 'Crew wages, months 1–4',        'labour',         300000, 'spent',     current_date - 28,  NULL,                    NULL,       :'lead_id'),
+  ('d1000000-0000-4000-8000-000000000001', 'Marine gas oil',                'transport',      150000, 'spent',     current_date - 14,  'Fuel supplier (demo)',  'INV-8810', :'lead_id'),
+  ('d1000000-0000-4000-8000-000000000001', 'Vessel 2 dry-dock certification','equipment',     180000, 'committed', current_date - 5,   'Shipyard (demo)',       'PO-1043',  :'lead_id'),
+  ('d1000000-0000-4000-8000-000000000002', 'Charter flights, rotations 1–5','transport',      280000, 'spent',     current_date - 20,  'Airline (demo)',        'INV-5512', :'staff_id'),
+  ('d1000000-0000-4000-8000-000000000002', 'Helicopter slots',              'subcontractor',  210000, 'spent',     current_date - 18,  'Heli operator (demo)',  'INV-0937', :'staff_id'),
+  ('d1000000-0000-4000-8000-000000000002', 'Offshore medicals',             'other',           70000, 'spent',     current_date - 40,  'Clinic (demo)',         NULL,       :'staff_id'),
+  ('d1000000-0000-4000-8000-000000000002', 'PPE issue',                     'materials',       50000, 'spent',     current_date - 60,  NULL,                    NULL,       :'staff_id'),
+  ('d1000000-0000-4000-8000-000000000002', 'Flights, rotation 6',           'transport',       95000, 'committed', current_date - 2,   'Airline (demo)',        'PO-1051',  :'staff_id'),
+  ('d1000000-0000-4000-8000-000000000004', 'Valve kits',                    'materials',      180000, 'spent',     current_date - 35,  'Valve supplier (demo)', 'INV-3320', :'yaw'),
+  ('d1000000-0000-4000-8000-000000000004', 'Shutdown contractor crew',      'labour',         160000, 'spent',     current_date - 21,  NULL,                    NULL,       :'yaw'),
+  ('d1000000-0000-4000-8000-000000000004', 'Crane hire, 4 days',            'equipment',       50000, 'spent',     current_date - 19,  'Crane hire (demo)',     'INV-7781', :'yaw'),
+  ('d1000000-0000-4000-8000-000000000004', 'Safety certification',          'permits',         30000, 'spent',     current_date - 10,  NULL,                    NULL,       :'yaw'),
+  ('d1000000-0000-4000-8000-000000000004', 'Replacement pumps',             'materials',      120000, 'committed', current_date - 3,   'Pump supplier (demo)',  'PO-1049',  :'yaw'),
+  ('d1000000-0000-4000-8000-000000000005', 'Heavy-haul trucks, convoy 1',   'equipment',      600000, 'spent',     current_date - 25,  'Haulier (demo)',        'INV-6604', :'kofi'),
+  ('d1000000-0000-4000-8000-000000000005', 'Police escort and road permits','permits',        120000, 'spent',     current_date - 27,  NULL,                    NULL,       :'kofi'),
+  ('d1000000-0000-4000-8000-000000000005', 'Route and bridge survey',       'subcontractor',   80000, 'spent',     current_date - 29,  'Surveyor (demo)',       'INV-1180', :'kofi'),
+  ('d1000000-0000-4000-8000-000000000005', 'Diesel, convoy 1',              'transport',      100000, 'spent',     current_date - 22,  NULL,                    NULL,       :'kofi'),
+  ('d1000000-0000-4000-8000-000000000005', 'Heavy-haul trucks, convoy 2',   'equipment',     1750000, 'committed', current_date - 4,   'Haulier (demo)',        'PO-1052',  :'kofi');
 
 INSERT INTO public.milestones (project_id, name, description, start_date, due_date, status, progress_percent, completed_date, created_by) VALUES
   ('d1000000-0000-4000-8000-000000000001', 'Vessel 1 on hire',          'First PSV accepted by the operator.',   current_date - 120, current_date - 90, 'completed', 100, current_date - 92, :'lead_id'),

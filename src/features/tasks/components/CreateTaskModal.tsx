@@ -46,7 +46,7 @@ export default function CreateTaskModal({ open, onClose, initialProjectId, forSe
     const { data: projects } = useProjects(canSeeAllCompanies ? undefined : user?.company_id);
     const [saveError, setSaveError] = useState<string | null>(null);
 
-    const { register, handleSubmit, control, formState: { errors, isSubmitting }, reset, watch, setValue } = useForm<TaskFormData>({
+    const { register, handleSubmit, control, formState: { errors, isSubmitting }, reset, watch, setValue, getValues } = useForm<TaskFormData>({
         resolver: zodResolver(taskSchema),
         defaultValues: { priority: 'medium', project_id: initialProjectId, assignee_ids: forSelf && user ? [user.id] : [] },
     });
@@ -57,6 +57,13 @@ export default function CreateTaskModal({ open, onClose, initialProjectId, forSe
     const selectedProject = projects?.find(p => p.id === watch('project_id'));
     const targetCompanyId = selectedProject?.company_id || (canSeeAllCompanies ? undefined : user?.company_id);
     const { data: companyUsers } = useUsers(targetCompanyId);
+
+    // A project's tasks go to its owner unless someone else is chosen.
+    const projectOwner = selectedProject?.engineer_id;
+    useEffect(() => {
+        if (!open || forSelf || !projectOwner) return;
+        if (getValues('assignee_ids').length === 0) setValue('assignee_ids', [projectOwner]);
+    }, [open, forSelf, projectOwner, getValues, setValue]);
 
     const close = () => { setSaveError(null); onClose(); };
 

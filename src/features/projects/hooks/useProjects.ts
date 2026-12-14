@@ -11,12 +11,20 @@ export interface Project {
     status: 'active' | 'completed' | 'on_hold' | 'scheduled' | 'bidding';
     service_type: string | null;
     contract_value: number;
+    /** Total of the project's spent costs, kept by the database from project_costs. */
     actual_cost: number;
+    /** Planned cost. Null when no budget has been set. */
+    budget: number | null;
     expected_handover: string;
     start_date: string | null;
     created_by: string;
     created_at: string;
     updated_at: string;
+    /** Project owner: the person who runs it day to day. Leads oversee every project. */
+    engineer_id: string | null;
+    /** Set for projects mirrored from Baserow, which owns their owner and budget. */
+    baserow_id: number | null;
+    owner?: { id: string; name: string } | null;
     company?: {
         name: string;
     };
@@ -36,6 +44,8 @@ export interface CreateProjectInput {
     expected_handover: string;
     start_date?: string;
     status?: Project['status'];
+    engineer_id?: string | null;
+    budget?: number | null;
 }
 
 /**
@@ -52,6 +62,7 @@ export function useProjects(companyId?: string, includeArchived = false) {
           *,
           company:companies(name),
           creator:users!projects_created_by_fkey(name),
+          owner:users!projects_engineer_id_fkey(id, name),
           tasks!tasks_project_id_fkey(id, title, stage)
         `)
                 .order('created_at', { ascending: false });
@@ -87,6 +98,7 @@ export function useProject(id: string) {
           *,
           company:companies(name),
           creator:users!projects_created_by_fkey(name, email),
+          owner:users!projects_engineer_id_fkey(id, name),
           tasks!tasks_project_id_fkey(id, title, stage)
         `)
                 .eq('id', id)

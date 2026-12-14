@@ -15,11 +15,12 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
     return (
         <div className="overflow-hidden rounded-[14px] border border-line bg-surface shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="overflow-x-auto">
-                <table className="w-full min-w-[880px] text-left text-sm" role="table" aria-label="Projects list">
+                <table className="w-full min-w-[980px] text-left text-sm" role="table" aria-label="Projects list">
                     <thead>
                         <tr className={cn('border-b border-line text-[12px] font-medium dark:border-slate-800', tx.muted)}>
                             <th scope="col" className="px-5 py-3.5 font-semibold">Project</th>
                             {showCompany && <th scope="col" className="px-3 py-3.5 font-semibold">Company</th>}
+                            <th scope="col" className="px-3 py-3.5 font-semibold">Owner</th>
                             <th scope="col" className="px-3 py-3.5 font-semibold">Status</th>
                             <th scope="col" className="px-3 py-3.5 font-semibold">Contract</th>
                             <th scope="col" className="px-3 py-3.5 font-semibold">Margin</th>
@@ -75,6 +76,13 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
                                             )}
                                         </td>
                                     )}
+
+                                    {/* Project owner */}
+                                    <td className="max-w-[160px] px-3 py-3.5 text-xs">
+                                        {p.owner_name
+                                            ? <span className={cn('block truncate font-medium', tx.ink)} title={p.owner_name}>{p.owner_name}</span>
+                                            : <span className={tx.faint}>Not assigned</span>}
+                                    </td>
 
                                     {/* Status Badge */}
                                     <td className="whitespace-nowrap px-3 py-3.5">

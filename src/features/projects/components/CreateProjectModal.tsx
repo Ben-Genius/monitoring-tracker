@@ -4,7 +4,11 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { AlertCircle } from 'lucide-react';
 import { DialogShell } from '@/components/ui/dialog-shell';
+import { supabase } from '@/lib/supabase';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCreateProject, useCompanies, useOnlyCompany, type CreateProjectInput } from '../hooks/useProjects';
+import { useUsers } from '@/features/users/hooks/useUsers';
+import { roleLabel } from '@/lib/roles';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { canAdminister } from '@/lib/permissions';
@@ -16,6 +20,9 @@ const projectSchema = z.object({
     company_id: z.string().min(1, 'Choose the company this project belongs to.'),
     contract_value: z.number({ error: 'Enter the contract value in cedis, for example 1250000.' })
         .min(0, 'The contract value cannot be negative.'),
+    // Empty input arrives as NaN: no budget yet.
+    budget: z.number().min(0, 'The budget cannot be negative.').optional().or(z.nan().transform(() => undefined)),
+    engineer_id: z.string().optional(),
     expected_handover: z.string().min(1, 'Choose the expected handover date.'),
     start_date: z.string().optional(),
 }).refine(d => !d.start_date || d.start_date <= d.expected_handover, {
@@ -45,13 +52,20 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
     const [templateId, setTemplateId] = useState('');
     const template = templates.find(t => t.id === templateId);
 
-    const { register, handleSubmit, setValue, formState: { errors, isSubmitting }, reset } = useForm<ProjectFormData>({
+    const queryClient = useQueryClient();
+    const { register, handleSubmit, setValue, watch, formState: { errors, isSubmitting }, reset } = useForm<ProjectFormData>({
         resolver: zodResolver(projectSchema),
         defaultValues: { company_id: canChooseCompany ? '' : user?.company_id || '', contract_value: 0 },
     });
 
     // One company: no picker, the project simply goes there.
     useEffect(() => { if (only && open) setValue('company_id', only.id); }, [only, open, setValue]);
+
+    // The owner must work in the project's company (the database checks this too).
+    const companyId = watch('company_id');
+    const { data: people = [] } = useUsers(companyId || undefined);
+    const owners = companyId ? people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_id === companyId) : [];
+    useEffect(() => { setValue('engineer_id', ''); }, [companyId, setValue]);
 
     const close = () => { setSaveError(null); onClose(); };
 
@@ -61,10 +75,17 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
             if (template) {
                 // A template needs a start date: every task and milestone is placed from it.
                 if (!data.start_date) { setSaveError('Choose a start date: the template’s tasks are dated from it.'); return; }
-                await fromTemplate.mutateAsync({
+                const newId = await fromTemplate.mutateAsync({
                     templateId: template.id, name: data.name, companyId: data.company_id, start: data.start_date,
                     contractValue: data.contract_value, handover: data.expected_handover,
                 });
+                // The template function doesn't take an owner or budget; set them on the new project.
+                if (newId && (data.engineer_id || data.budget != null)) {
+                    const { error } = await supabase.from('projects')
+                        .update({ engineer_id: data.engineer_id || null, budget: data.budget ?? null }).eq('id', newId);
+                    if (error) throw new Error(`The project was created, but its owner or budget wasn't saved: ${error.message}`);
+                    queryClient.invalidateQueries({ queryKey: ['projects'] });
+                }
                 reset(); setTemplateId(''); close();
                 return;
             }
@@ -72,6 +93,8 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
                 ...data,
                 description: data.description || undefined,
                 start_date: data.start_date || undefined,
+                engineer_id: data.engineer_id || null,
+                budget: data.budget ?? null,
             } as CreateProjectInput);
             reset();
             close();
@@ -111,6 +134,18 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
 
                     <Field id="np-value" label="Contract value (GHS)" required error={errors.contract_value?.message} hint="Full amount in cedis, not millions.">
                         <input id="np-value" type="number" inputMode="decimal" min={0} step="0.01" {...register('contract_value', { valueAsNumber: true })} {...aria('np-value', errors.contract_value, true)} className={cn(fieldCls, errors.contract_value && errorFieldCls)} />
+                    </Field>
+
+                    <Field id="np-budget" label="Budget (GHS)" error={errors.budget?.message} hint="Optional. What you plan to spend; costs are tracked against it.">
+                        <input id="np-budget" type="number" inputMode="decimal" min={0} step="0.01" {...register('budget', { valueAsNumber: true })} {...aria('np-budget', errors.budget, true)} className={cn(fieldCls, errors.budget && errorFieldCls)} />
+                    </Field>
+
+                    <Field id="np-owner" label="Project owner" className="md:col-span-2"
+                        hint={companyId ? 'Optional. The person who runs this project day to day. Project leads still oversee it, and the owner is told.' : 'Choose a company first.'}>
+                        <select id="np-owner" {...register('engineer_id')} disabled={!companyId} aria-describedby="np-owner-hint" className={fieldCls}>
+                            <option value="">Not assigned yet</option>
+                            {owners.map(p => <option key={p.id} value={p.id}>{p.name} · {roleLabel(p.role)}</option>)}
+                        </select>
                     </Field>
 
                     <Field id="np-start" label="Start date" required={!!template}>

@@ -5,7 +5,8 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 export interface AppNotification {
     id: string;
     task_id: string | null;
-    type: 'assigned' | 'stage_changed' | 'blocked' | 'blocking_you' | 'progress' | 'accepted' | 'comment' | 'nudge' | 'mention' | 'unblocked' | 'escalation';
+    project_id: string | null;
+    type: 'assigned' | 'stage_changed' | 'blocked' | 'blocking_you' | 'progress' | 'accepted' | 'comment' | 'nudge' | 'mention' | 'unblocked' | 'escalation' | 'project_owner';
     title: string;
     body: string | null;
     read_at: string | null;
@@ -23,7 +24,7 @@ export function useNotifications() {
         queryFn: async () => {
             const { data, error } = await supabase
                 .from('notifications')
-                .select('id, task_id, type, title, body, read_at, created_at')
+                .select('id, task_id, project_id, type, title, body, read_at, created_at')
                 .eq('user_id', user!.id)
                 .order('created_at', { ascending: false })
                 .limit(40);

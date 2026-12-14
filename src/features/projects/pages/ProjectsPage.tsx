@@ -80,6 +80,7 @@ const SORT_OPTIONS = [
     { label: 'Needs attention', field: 'attention' },
     { label: 'Progress', field: 'progress' },
     { label: 'Contract value', field: 'contract_value' },
+    { label: 'Budget used', field: 'budget_used' },
     { label: 'Handover date', field: 'expected_handover' },
     { label: 'Name', field: 'name' },
     { label: 'Created', field: 'created_at' },
@@ -137,7 +138,14 @@ export default function ProjectsPage() {
         [rows, tab]
     );
 
-    const filters = useFilters(inTab, FILTER_DEFS, { field: 'attention', direction: 'desc' });
+    // Owner choices come from the projects themselves, so the list only offers people who own something.
+    const filterDefs = useMemo(() => {
+        const owners = [...new Set(rows.map(r => r.owner_name).filter(Boolean))].sort();
+        return owners.length
+            ? [...FILTER_DEFS, { field: 'owner_name', label: 'Owner', type: 'select' as const, options: owners.map(o => ({ label: o, value: o })) }]
+            : FILTER_DEFS;
+    }, [rows]);
+    const filters = useFilters(inTab, filterDefs, { field: 'attention', direction: 'desc' });
     const searching = filters.activeCount > 0;
 
     // Responsive page sizing: 9 items for 3x3 grid, 10 items for table
@@ -196,8 +204,9 @@ export default function ProjectsPage() {
                     <button type="button" className={secondaryBtn} disabled={!filters.filtered.length}
                         title="Download the projects shown, with your filters, as a spreadsheet"
                         onClick={() => void downloadCsv('commit-projects', filters.filtered.map(p => ({
-                            Project: p.name, Company: p.company_name, Status: p.status,
-                            'Contract value (GHS)': Number(p.contract_value) || 0, 'Actual cost (GHS)': Number(p.actual_cost) || 0,
+                            Project: p.name, Company: p.company_name, Owner: p.owner_name, Status: p.status,
+                            'Contract value (GHS)': Number(p.contract_value) || 0, 'Budget (GHS)': p.budget == null ? '' : Number(p.budget),
+                            'Actual cost (GHS)': Number(p.actual_cost) || 0,
                             'Margin %': p.margin == null ? '' : Math.round(p.margin),
                             Start: day(p.start_date), Handover: day(p.expected_handover),
                             'Open tasks': p.open_tasks, 'Blocked tasks': p.blocked_tasks, 'Done tasks': p.done_tasks, 'Progress %': p.progress,
@@ -297,7 +306,7 @@ export default function ProjectsPage() {
                     </div>
                 </div>
 
-                <FilterBar filters={filters} sortOptions={SORT_OPTIONS} searchPlaceholder="Search projects or companies" className="mt-4" />
+                <FilterBar filters={filters} sortOptions={SORT_OPTIONS} searchPlaceholder="Search projects, owners or companies" className="mt-4" />
 
                 <div className="mt-5">
                     {isLoading ? (

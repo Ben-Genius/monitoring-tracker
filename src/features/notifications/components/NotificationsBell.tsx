@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, AlertTriangle, ArrowRightLeft, UserPlus, Gauge, CheckCircle2, Hand, MessageSquare, StickyNote, AtSign, PlayCircle, Clock } from 'lucide-react';
+import { Bell, AlertTriangle, ArrowRightLeft, UserPlus, Gauge, CheckCircle2, Hand, MessageSquare, StickyNote, AtSign, PlayCircle, Clock, FolderKanban } from 'lucide-react';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { useNotifications, useMarkNotificationsRead, type AppNotification } from '../hooks/useNotifications';
 
@@ -16,6 +16,7 @@ const ICONS: Record<AppNotification['type'], { icon: typeof Bell; tone: string }
     mention: { icon: AtSign, tone: 'text-blue-600 bg-blue-50' },
     unblocked: { icon: PlayCircle, tone: 'text-slate-700 bg-slate-100' },
     escalation: { icon: Clock, tone: 'text-slate-700 bg-slate-100' },
+    project_owner: { icon: FolderKanban, tone: 'text-slate-700 bg-slate-100' },
 };
 
 export default function NotificationsBell() {
@@ -37,6 +38,7 @@ export default function NotificationsBell() {
         if (!n.read_at) markRead.mutate([n.id]);
         setOpen(false);
         if (n.task_id) navigate(`/tasks?task=${n.task_id}`);
+        else if (n.project_id) navigate(`/projects/${n.project_id}`);
     };
 
     return (

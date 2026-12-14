@@ -4,7 +4,8 @@ import { toast } from 'react-hot-toast';
 import { ArrowLeft, Check, ChevronRight, FileText, Link2, Plus, Trash2, Upload } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { cn, formatCurrency, formatCurrencyCompact, formatDate, getCompanyTheme } from '@/lib/utils';
-import { canApprove } from '@/lib/permissions';
+import { canApprove, canAssignProjectOwner, canManageProjectCosts } from '@/lib/permissions';
+import { roleLabel } from '@/lib/roles';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCreateApproval } from '@/features/approvals/hooks/useApprovals';
 import { useTasks, type Task } from '@/features/tasks/hooks/useTasks';
@@ -15,13 +16,16 @@ import { tx } from '@/features/dashboard/components/tokens';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
-import { useProject } from '../hooks/useProjects';
+import { useProject, useUpdateProject, type Project } from '../hooks/useProjects';
+import { useUsers } from '@/features/users/hooks/useUsers';
 import { useMilestones, useUpdateMilestone, useDeleteMilestone, type Milestone } from '../hooks/useMilestones';
 import { useProjectComments, useCreateProjectComment, useProjectAttachments, useCreateProjectAttachment, useDeleteProjectAttachment, type ProjectAttachment, type ProjectComment } from '../hooks/useProjectDetails';
 import ProjectTimeline from '../components/ProjectTimeline';
 import MilestoneDialog from '../components/MilestoneDialog';
 import { STATUS_LABEL } from '../utils/projectRow';
 import SaveAsTemplate from '../components/SaveAsTemplate';
+import ProjectCosts from '../components/ProjectCosts';
+import { summariseCosts } from '../utils/costs';
 
 const STAGE_LABEL: Record<Task['stage'], string> = {
     talking_stage: 'Talking stage',
@@ -118,12 +122,16 @@ export default function ProjectDetailPage() {
         );
     }
 
-    const contract = Number(project.contract_value) || 0;
-    const cost = Number(project.actual_cost) || 0;
+    const money = summariseCosts(project);
+    const contract = money.contract;
+    const cost = money.spent;
     // A margin with no recorded cost would read as 100%, so it is left empty instead.
-    const margin = contract > 0 && cost > 0 ? ((contract - cost) / contract) * 100 : null;
+    const margin = money.marginToDate;
+    const isOwner = !!user && project.engineer_id === user.id;
+    const canManageCosts = canManageProjectCosts(user, project);
     // Approvals can only move an active project to completed (see useUpdateApproval).
-    const canRequestCompletion = project.status === 'active' && canApprove(user);
+    // The owner runs the project, so they may ask too; a lead or admin approves.
+    const canRequestCompletion = project.status === 'active' && (canApprove(user) || isOwner);
 
     const requestCompletion = async () => {
         if (!user) return;
@@ -229,11 +237,14 @@ export default function ProjectDetailPage() {
                 <dl className={cn(card, 'grid grid-cols-2 gap-x-6 gap-y-5 p-5 lg:grid-cols-5')}>
                     <Figure label="Contract value" value={contract > 0 ? formatCurrency(contract) : 'Not set'} faint={contract === 0} />
                     <Figure
-                        label="Margin"
-                        value={margin === null ? 'No cost recorded' : `${margin.toFixed(1)}%`}
-                        faint={margin === null}
-                        danger={margin !== null && margin < 0}
-                        sub={margin !== null ? `${formatCurrencyCompact(cost)} cost to date` : undefined}
+                        label="Cost to date"
+                        value={cost > 0 ? formatCurrency(cost) : 'None recorded'}
+                        faint={cost === 0}
+                        danger={money.overBudget}
+                        sub={[
+                            money.budget !== null ? `${Math.round(((cost) / money.budget) * 100)}% of ${formatCurrencyCompact(money.budget)} budget` : 'No budget set',
+                            margin !== null && `${margin.toFixed(1)}% margin`,
+                        ].filter(Boolean).join(' · ')}
                     />
                     <Figure
                         label="Dates"
@@ -258,22 +269,7 @@ export default function ProjectDetailPage() {
                         </dd>
                         {stats.blocked > 0 && <dd className="mt-1 text-[12.5px] font-semibold text-blocked dark:text-red-300">{stats.blocked} blocked</dd>}
                     </div>
-                    <div className="min-w-0">
-                        <dt className={cn('text-[12px]', tx.muted)}>People</dt>
-                        <dd className="mt-1 flex items-center gap-2">
-                            {team.length === 0 ? <span className={cn('text-[14px]', tx.muted)}>No one assigned</span> : (
-                                <>
-                                    <span className="flex -space-x-1.5" aria-hidden>
-                                        {team.slice(0, 4).map(name => (
-                                            <span key={name} title={name} className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-surface bg-paper text-[10.5px] font-semibold text-ink dark:border-slate-900 dark:bg-slate-800 dark:text-slate-200">{initials(name)}</span>
-                                        ))}
-                                        {team.length > 4 && <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-surface bg-ink text-[10.5px] font-semibold text-white dark:border-slate-900">+{team.length - 4}</span>}
-                                    </span>
-                                    <span className={cn('truncate text-[13px]', tx.muted)} title={team.join(', ')}>{team.length} {team.length === 1 ? 'person' : 'people'}</span>
-                                </>
-                            )}
-                        </dd>
-                    </div>
+                    <OwnerFigure project={project} canChange={canAssignProjectOwner(user) && !project.baserow_id} team={team} />
                 </dl>
             </header>
 
@@ -284,6 +280,7 @@ export default function ProjectDetailPage() {
                         {[
                             { id: 'overview', label: 'Overview' },
                             { id: 'tasks', label: 'Tasks', count: tasks.length },
+                            { id: 'costs', label: 'Costs' },
                             { id: 'discussion', label: 'Discussion', count: comments.length },
                             { id: 'activity', label: 'Activity' },
                             { id: 'files', label: 'Files', count: attachments.length },
@@ -439,6 +436,11 @@ export default function ProjectDetailPage() {
                     )}
                 </TabsContent>
 
+                {/* --- Costs --- */}
+                <TabsContent value="costs" className="mt-0 outline-none">
+                    <ProjectCosts project={project} canManage={canManageCosts} />
+                </TabsContent>
+
                 {/* --- Discussion --- */}
                 <TabsContent value="discussion" className="mt-0 outline-none">
                     <section aria-labelledby="disc-heading" className={cn(card, 'max-w-3xl p-5 md:p-6')}>
@@ -515,6 +517,68 @@ export default function ProjectDetailPage() {
 }
 
 // --- Sub-components ---
+
+/**
+ * Who runs the project day to day, with everyone else working on its tasks.
+ * Admins, leads and PAs can change it, except on Baserow projects, where
+ * Baserow's "Project Engineer" decides.
+ */
+function OwnerFigure({ project, canChange, team }: { project: Project; canChange: boolean; team: string[] }) {
+    const update = useUpdateProject(project.id);
+    const { data: people = [] } = useUsers(project.company_id);
+    const [editing, setEditing] = useState(false);
+    const owner = project.owner?.name;
+    const others = team.filter(n => n !== owner);
+    const candidates = people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_id === project.company_id);
+
+    const change = (id: string) => update.mutate({ engineer_id: id || null }, {
+        onSuccess: () => {
+            setEditing(false);
+            const name = candidates.find(p => p.id === id)?.name;
+            toast.success(name ? `${name} now owns this project` : 'Owner removed');
+        },
+        onError: e => toast.error(e.message),
+    });
+
+    return (
+        <div className="min-w-0">
+            <dt className={cn('text-[12px]', tx.muted)}>Project owner</dt>
+            {editing ? (
+                <dd className="mt-1 flex flex-col gap-1.5">
+                    <label htmlFor="owner-select" className="sr-only">Project owner</label>
+                    <select id="owner-select" autoFocus defaultValue={project.engineer_id ?? ''} disabled={update.isPending}
+                        onChange={e => change(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setEditing(false); }}
+                        className="h-9 w-full rounded-[8px] border border-line bg-surface px-2 text-[13.5px] text-ink dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
+                        <option value="">No owner</option>
+                        {candidates.map(p => <option key={p.id} value={p.id}>{p.name} · {roleLabel(p.role)}</option>)}
+                    </select>
+                    <button type="button" onClick={() => setEditing(false)} className={cn('self-start rounded-[4px] text-[12.5px] font-medium hover:underline', tx.muted, focusRing)}>Cancel</button>
+                </dd>
+            ) : (
+                <>
+                    <dd className="mt-1 flex items-center gap-2">
+                        {owner ? (
+                            <>
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-paper text-[10.5px] font-semibold text-ink dark:bg-slate-800 dark:text-slate-200" aria-hidden>{initials(owner)}</span>
+                                <span className={cn('truncate text-[15px] font-semibold', tx.ink)} title={owner}>{owner}</span>
+                            </>
+                        ) : <span className={cn('text-[14px]', tx.muted)}>Not assigned</span>}
+                    </dd>
+                    <dd className={cn('mt-0.5 text-[12.5px]', tx.muted)} title={others.join(', ') || undefined}>
+                        {others.length > 0 ? `+ ${others.length} ${others.length === 1 ? 'person' : 'people'} on tasks` : project.baserow_id && owner ? 'From Baserow' : null}
+                    </dd>
+                    {canChange && (
+                        <dd>
+                            <button type="button" onClick={() => setEditing(true)} className={cn('mt-0.5 rounded-[4px] text-[12.5px] font-medium underline-offset-2 hover:underline', tx.ink, focusRing)}>
+                                {owner ? 'Change' : 'Assign owner'}
+                            </button>
+                        </dd>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
 
 function Figure({ label, value, sub, faint, danger }: { label: string; value: string; sub?: string; faint?: boolean; danger?: boolean }) {
     return (
