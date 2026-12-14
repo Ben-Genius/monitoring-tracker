@@ -13,6 +13,16 @@ BEGIN
   IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FAIL: %', label; END IF;
   RAISE NOTICE 'ok  %', label;
 END $$;
+CREATE FUNCTION tests.refused(label TEXT, stmt TEXT) RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    EXECUTE stmt;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'ok  % (refused: %)', label, SQLERRM;
+    RETURN;
+  END;
+  RAISE EXCEPTION 'FAIL: % (was allowed)', label;
+END $$;
 CREATE FUNCTION tests.rows_changed(stmt TEXT) RETURNS INT LANGUAGE plpgsql AS $$
 DECLARE n INT;
 BEGIN
@@ -118,6 +128,32 @@ SELECT tests.sign_in('a0000000-0000-4000-8000-000000000011');
 SET LOCAL ROLE authenticated;
 SELECT tests.check('leads still see every project in their company', tests.visible_projects() = ARRAY['Other Job', 'Solar Farm']);
 SELECT tests.check('…and every task', cardinality(tests.visible_tasks()) = 5);
+RESET ROLE;
+
+-- ── Admins, executives and PAs see every company's details ────────────────
+
+SELECT set_config('request.jwt.claims', '', true);  -- set up as the system, not the last person signed in
+INSERT INTO companies (id, name, organization_id) VALUES
+  ('c2000000-0000-4000-8000-000000000002', 'Sister Co', '00000000-0000-4000-8000-000000000001');
+INSERT INTO users (id, email, name, role, company_id) VALUES
+  ('a0000000-0000-4000-8000-0000000000e0', 'exec@home.test', 'The Exec', 'executive', 'c1000000-0000-4000-8000-000000000001');
+INSERT INTO projects (id, name, company_id, contract_value, expected_handover, created_by, status) VALUES
+  ('d0000000-0000-4000-8000-000000000009', 'Sister Job', 'c2000000-0000-4000-8000-000000000002', 1000, '2027-06-30',
+   'a0000000-0000-4000-8000-000000000011', 'active');
+INSERT INTO milestones (project_id, name, due_date) VALUES ('d0000000-0000-4000-8000-000000000009', 'Sister milestone', '2027-01-01');
+INSERT INTO project_comments (project_id, user_id, content) VALUES
+  ('d0000000-0000-4000-8000-000000000009', 'a0000000-0000-4000-8000-000000000011', 'Sister note');
+INSERT INTO approvals (project_id, requester_id, type, title, content, entity_type, entity_id) VALUES
+  ('d0000000-0000-4000-8000-000000000009', 'a0000000-0000-4000-8000-000000000011', 'stage_transition', 'Close out Sister Job',
+   'Done', 'project_completion', 'd0000000-0000-4000-8000-000000000009');
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-0000000000e0');
+SET LOCAL ROLE authenticated;
+SELECT tests.check('the executive sees another company''s milestones', EXISTS (SELECT 1 FROM milestones WHERE name = 'Sister milestone'));
+SELECT tests.check('…its project comments', EXISTS (SELECT 1 FROM project_comments WHERE content = 'Sister note'));
+SELECT tests.check('…and its approvals', EXISTS (SELECT 1 FROM approvals WHERE title = 'Close out Sister Job'));
+SELECT tests.refused('…but cannot decide them by default',
+  $$UPDATE approvals SET status = 'approved' WHERE title = 'Close out Sister Job'$$);
 RESET ROLE;
 
 ROLLBACK;
