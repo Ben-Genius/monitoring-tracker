@@ -54,7 +54,7 @@ export function UserManagement() {
 
     async function fetchData() {
         setLoading(true);
-        const { data: usersData } = await supabase.from('users').select('*, company:companies(name)');
+        const { data: usersData } = await supabase.from('users').select('*, company:companies!users_company_id_fkey(name)');
         const { data: companiesData } = await supabase.from('companies').select('*');
         const { data: invitesData } = await supabase.from('pending_invites').select('*').eq('used', false);
 

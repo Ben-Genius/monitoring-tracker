@@ -81,7 +81,7 @@ export function usePeople({ companyId, enabled = true }: Options) {
             // than losing the whole page.
             const peopleQueries = (withManager: boolean) => {
                 const m = withManager ? ' manager_id,' : '';
-                const usersQ = supabase.from('users').select(`id, name, email, role, company_id,${m} created_at, company:companies(name)`).order('name');
+                const usersQ = supabase.from('users').select(`id, name, email, role, company_id,${m} created_at, company:companies!users_company_id_fkey(name)`).order('name');
                 let invitesQ = supabase.from('pending_invites').select(`id, name, email, role, token, company_id,${m} created_at, expires_at, last_sent_at, send_count, invited_by, company:companies(name)`).eq('used', false).order('created_at', { ascending: false });
                 // People are narrowed to the company below, so those who also work there are kept.
                 if (companyId) invitesQ = invitesQ.eq('company_id', companyId);
