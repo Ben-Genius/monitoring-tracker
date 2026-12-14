@@ -15,6 +15,8 @@ export interface Readiness {
     money: ReturnType<typeof summariseCosts>;
     /** Things worth a second look before closing. Empty means nothing stands out. */
     gaps: string[];
+    /** Money gaps, kept apart so they're shown only to people who may see the money. */
+    moneyGaps: string[];
 }
 
 export function useProjectReadiness(projectId: string, enabled = true) {
@@ -42,14 +44,16 @@ export function useProjectReadiness(projectId: string, enabled = true) {
             if (blocked.length) gaps.push(`${blocked.length} ${blocked.length === 1 ? 'task is' : 'tasks are'} blocked`);
             if (open.length - blocked.length > 0) gaps.push(`${open.length - blocked.length} ${open.length - blocked.length === 1 ? 'task is' : 'tasks are'} still open`);
             if (msOpen) gaps.push(`${msOpen} ${msOpen === 1 ? 'milestone isn’t' : 'milestones aren’t'} done`);
-            if (money.committed > 0) gaps.push(`${formatCurrencyCompact(money.committed)} of costs ordered but not yet marked spent`);
-            if (money.overBudget) gaps.push('Costs are over budget');
+            const moneyGaps: string[] = [];
+            if (money.committed > 0) moneyGaps.push(`${formatCurrencyCompact(money.committed)} of costs ordered but not yet marked spent`);
+            if (money.overBudget) moneyGaps.push('Costs are over budget');
 
             return {
                 tasks: { total: tasks.length, open: open.length, blocked: blocked.length, openTitles: [...blocked, ...open.filter(t => t.stage !== 'blockers')].map(t => t.title).slice(0, 5) },
                 milestones: { total: ms.length, open: msOpen },
                 money,
                 gaps,
+                moneyGaps,
             };
         },
     });

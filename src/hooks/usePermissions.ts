@@ -42,7 +42,7 @@ export function usePermissionSettings() {
  */
 export function useCan() {
     const { user } = useAuth();
-    const { data } = usePermissionSettings();
+    const { data, isPending, isError } = usePermissionSettings();
     const settings: PermissionSettings = data && data.catalogue.length ? data : DEFAULT_SETTINGS;
 
     const can = useCallback(
@@ -50,7 +50,9 @@ export function useCan() {
         [settings, user],
     );
     const might = useCallback((perm: PermissionKey) => mightDo(settings, user, perm), [settings, user]);
-    return useMemo(() => ({ can, mightDo: might }), [can, might]);
+    // False until the organisation's settings arrive (or fail, leaving the defaults).
+    const ready = !!user && (!isPending || isError);
+    return useMemo(() => ({ can, mightDo: might, ready }), [can, might, ready]);
 }
 
 export interface PermissionChange { role: Grantee; permission: PermissionKey; allowed: boolean }

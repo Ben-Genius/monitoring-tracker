@@ -114,11 +114,15 @@ SELECT tests.refused('staff cannot add links to a task they do not own',
   $$INSERT INTO task_dependencies (task_id, depends_on) VALUES ('a3000000-0000-4000-8000-0000000000bb', 'a3000000-0000-4000-8000-0000000000cc')$$);
 RESET ROLE;
 
+-- Staff only see tasks they work on, so Kofi helps on the rebar check to be able to link it.
+INSERT INTO task_assignees (task_id, user_id) VALUES ('a3000000-0000-4000-8000-0000000000cc', 'aa000000-0000-4000-8000-0000000000a2');
 SELECT tests.sign_in('aa000000-0000-4000-8000-0000000000a2');
 SET LOCAL ROLE authenticated;
+SELECT tests.refused('staff cannot link to a task they cannot see',
+  $$INSERT INTO task_dependencies (task_id, depends_on) VALUES ('a3000000-0000-4000-8000-0000000000d2', 'a3000000-0000-4000-8000-0000000000aa')$$);
 INSERT INTO task_dependencies (task_id, depends_on) VALUES ('a3000000-0000-4000-8000-0000000000bb', 'a3000000-0000-4000-8000-0000000000cc');
 SELECT tests.check('the owner of the waiting task can add what it waits on',
-  (SELECT count(*) FROM task_dependencies WHERE task_id = 'a3000000-0000-4000-8000-0000000000bb') = 2);
+  EXISTS (SELECT 1 FROM task_dependencies WHERE task_id = 'a3000000-0000-4000-8000-0000000000bb' AND depends_on = 'a3000000-0000-4000-8000-0000000000cc'));
 SELECT tests.refused('a task in another organisation cannot be linked',
   $$INSERT INTO task_dependencies (task_id, depends_on) VALUES ('a3000000-0000-4000-8000-0000000000bb', 'e3000000-0000-4000-8000-0000000000ee')$$);
 RESET ROLE;

@@ -11,7 +11,7 @@ import type { Role } from './permissions';
 
 export type PermissionKey =
     | 'project.create' | 'project.edit' | 'project.delete' | 'project.move_company'
-    | 'project.assign_owner' | 'project.manage_team' | 'costs.record'
+    | 'project.assign_owner' | 'project.manage_team' | 'costs.record' | 'money.view'
     | 'project.request_close_out' | 'project.complete' | 'approvals.decide';
 
 /** Who a permission is granted to: a role, or a relationship to the project. */
@@ -32,7 +32,7 @@ export const GRANTEE_HINT: Record<Grantee, string> = {
     executive: 'Sees every company',
     pa: 'Sees every company',
     lead: 'Their own company',
-    employee: 'Their own company',
+    employee: 'Their own work',
     owner: 'On projects they own',
     member: 'On projects they’re on',
 };
@@ -69,6 +69,7 @@ export const DEFAULT_CATALOGUE: CatalogueEntry[] = [
     { key: 'project.move_company', area: 'Projects', label: 'Move projects between companies', description: '', sort: 40, applies_to: ['executive', 'pa', 'lead'], default_roles: [] },
     { key: 'project.assign_owner', area: 'People on projects', label: 'Choose the project owner', description: '', sort: 50, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner'], default_roles: ['pa', 'lead'] },
     { key: 'project.manage_team', area: 'People on projects', label: 'Add and remove team members', description: '', sort: 60, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner'], default_roles: ['pa', 'lead', 'owner'] },
+    { key: 'money.view', area: 'Costs', label: 'See contract values, budgets and costs', description: '', sort: 65, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member'], default_roles: ['executive', 'pa', 'lead', 'owner', 'member'] },
     { key: 'costs.record', area: 'Costs', label: 'Record and edit costs', description: '', sort: 70, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member'], default_roles: ['lead', 'owner', 'member'] },
     { key: 'project.request_close_out', area: 'Sign-off', label: 'Ask to close out a project', description: '', sort: 80, applies_to: ['executive', 'pa', 'lead', 'employee', 'owner', 'member'], default_roles: ['lead', 'owner', 'member'] },
     { key: 'project.complete', area: 'Sign-off', label: 'Close out and reopen projects', description: '', sort: 90, applies_to: ['executive', 'pa', 'lead', 'owner'], default_roles: ['lead'] },
@@ -82,7 +83,8 @@ export function roleAllows(settings: PermissionSettings, role: Role | Grantee, p
     if (role === 'admin') return true;
     const override = settings.overrides.find(o => o.role === role && o.permission === perm);
     if (override) return override.allowed;
-    const entry = settings.catalogue.find(c => c.key === perm);
+    // A permission newer than the database's catalogue falls back to the shipped default.
+    const entry = settings.catalogue.find(c => c.key === perm) ?? DEFAULT_CATALOGUE.find(c => c.key === perm);
     return !!entry && entry.default_roles.includes(role) && entry.applies_to.includes(role);
 }
 

@@ -116,10 +116,13 @@ export default function ProjectsPage() {
     const scopeName = scopeId ? companies.find(c => c.id === scopeId)?.name ?? 'your company' : 'all companies';
 
     // Counts come from the same scoped set the cards are drawn from.
+    // Money shows only where this person may see it (Roles and permissions).
+    const seesAllMoney = can('money.view');
     const allRows = useMemo(
-        () => (projects ?? []).filter(p => canSeeAll || p.company_id === user?.company_id).map(toProjectRow),
-        [projects, canSeeAll, user?.company_id]
+        () => (projects ?? []).filter(p => canSeeAll || p.company_id === user?.company_id).map(p => toProjectRow(p, can('money.view', p))),
+        [projects, canSeeAll, user?.company_id, can]
     );
+    const sortOptions = seesAllMoney ? SORT_OPTIONS : SORT_OPTIONS.filter(o => o.field !== 'contract_value' && o.field !== 'budget_used');
     const isMine = (r: typeof allRows[number]) => !!user && (r.engineer_id === user.id || !!r.members?.some(m => m.user_id === user.id));
     const mineCount = allRows.filter(isMine).length;
     const rows = useMemo(() => (mineOnly ? allRows.filter(isMine) : allRows),
@@ -143,10 +146,11 @@ export default function ProjectsPage() {
     // Owner choices come from the projects themselves, so the list only offers people who own something.
     const filterDefs = useMemo(() => {
         const owners = [...new Set(rows.map(r => r.owner_label))].sort((a, b) => Number(a === 'No owner') - Number(b === 'No owner') || a.localeCompare(b));
+        const base = seesAllMoney ? FILTER_DEFS : FILTER_DEFS.filter(f => f.field !== 'contract_value');
         return owners.length
-            ? [...FILTER_DEFS, { field: 'owner_label', label: 'Owner', type: 'select' as const, options: owners.map(o => ({ label: o, value: o })) }]
-            : FILTER_DEFS;
-    }, [rows]);
+            ? [...base, { field: 'owner_label', label: 'Owner', type: 'select' as const, options: owners.map(o => ({ label: o, value: o })) }]
+            : base;
+    }, [rows, seesAllMoney]);
     const filters = useFilters(inTab, filterDefs, { field: 'attention', direction: 'desc' });
     const searching = filters.activeCount > 0;
 
@@ -200,7 +204,8 @@ export default function ProjectsPage() {
                     >
                         <Archive className="h-4 w-4" aria-hidden /> {showArchived ? 'Hide archived' : 'Show archived'}
                     </button>
-                    {mineCount > 0 && (
+                    {/* Staff only see their own projects, so the switch is for everyone else. */}
+                    {mineCount > 0 && user?.role !== 'employee' && (
                         <button type="button" aria-pressed={mineOnly} onClick={() => setMineOnly(v => !v)}
                             title="Projects you own or are on the team of"
                             className={cn(secondaryBtn, mineOnly && 'border-ink bg-paper dark:border-slate-300 dark:bg-slate-800')}>
@@ -216,9 +221,12 @@ export default function ProjectsPage() {
                         title="Download the projects shown, with your filters, as a spreadsheet"
                         onClick={() => void downloadCsv('commit-projects', filters.filtered.map(p => ({
                             Project: p.name, Company: p.company_name, Owner: p.owner_label, Team: p.team_names, Status: p.status,
-                            'Contract value (GHS)': Number(p.contract_value) || 0, 'Budget (GHS)': p.budget == null ? '' : Number(p.budget),
-                            'Actual cost (GHS)': Number(p.actual_cost) || 0,
-                            'Margin %': p.margin == null ? '' : Math.round(p.margin),
+                            ...(seesAllMoney || filters.filtered.some(r => r.money_visible) ? {
+                                'Contract value (GHS)': p.money_visible ? Number(p.contract_value) || 0 : '',
+                                'Budget (GHS)': !p.money_visible || p.budget == null ? '' : Number(p.budget),
+                                'Actual cost (GHS)': p.money_visible ? Number(p.actual_cost) || 0 : '',
+                                'Margin %': p.margin == null ? '' : Math.round(p.margin),
+                            } : {}),
                             Start: day(p.start_date), Handover: day(p.expected_handover),
                             'Open tasks': p.open_tasks, 'Blocked tasks': p.blocked_tasks, 'Done tasks': p.done_tasks, 'Progress %': p.progress,
                         })), 'projects')}>
@@ -236,7 +244,7 @@ export default function ProjectsPage() {
             {isLoading ? (
                 <Skeleton className="h-[218px] rounded-[14px] lg:h-[109px]" />
             ) : (
-                <ProjectStatsRibbon projects={rows} />
+                <ProjectStatsRibbon projects={rows} showMoney={seesAllMoney} />
             )}
 
             {/* Lifecycle Tabs and View Switcher */}
@@ -317,7 +325,7 @@ export default function ProjectsPage() {
                     </div>
                 </div>
 
-                <FilterBar filters={filters} sortOptions={SORT_OPTIONS} searchPlaceholder="Search projects, owners or companies" className="mt-4" />
+                <FilterBar filters={filters} sortOptions={sortOptions} searchPlaceholder="Search projects, owners or companies" className="mt-4" />
 
                 <div className="mt-5">
                     {isLoading ? (

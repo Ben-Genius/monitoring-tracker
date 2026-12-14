@@ -64,7 +64,7 @@ INSERT INTO project_members (project_id, user_id) VALUES
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-000000000051');
 SET LOCAL ROLE authenticated;
-SELECT tests.check('everyone can read the catalogue', (SELECT count(*) FROM permission_catalogue) = 10);
+SELECT tests.check('everyone can read the catalogue', (SELECT count(*) FROM permission_catalogue) = 11);
 SELECT tests.check('by default staff cannot create projects', NOT private.can('project.create'));
 SELECT tests.check('by default the owner can edit their project', private.can('project.edit', 'd0000000-0000-4000-8000-000000000001'));
 SELECT tests.check('by default the owner cannot close it out directly', NOT private.can('project.complete', 'd0000000-0000-4000-8000-000000000001'));
@@ -188,6 +188,41 @@ RESET ROLE;
 SELECT tests.sign_in('a0000000-0000-4000-8000-000000000051');
 SET LOCAL ROLE authenticated;
 SELECT tests.check('after the reset staff cannot create projects again', NOT private.can('project.create'));
+RESET ROLE;
+
+-- ── Who sees the money ─────────────────────────────────────────────────────
+
+INSERT INTO projects (id, name, company_id, contract_value, expected_handover, created_by, status)
+VALUES ('d0000000-0000-4000-8000-000000000003', 'Not Mine', 'c1000000-0000-4000-8000-000000000001',
+        9000, '2027-06-30', 'a0000000-0000-4000-8000-000000000011', 'active');
+INSERT INTO project_costs (project_id, title, amount, created_by) VALUES
+  ('d0000000-0000-4000-8000-000000000001', 'Panels', 100, 'a0000000-0000-4000-8000-000000000011'),
+  ('d0000000-0000-4000-8000-000000000003', 'Cable', 200, 'a0000000-0000-4000-8000-000000000011');
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000052');
+SET LOCAL ROLE authenticated;
+SELECT tests.check('staff see costs on a project they are on, not on others',
+  (SELECT array_agg(title ORDER BY title) FROM project_costs WHERE title IN ('Panels', 'Cable')) = ARRAY['Panels']);
+SELECT tests.check('staff do not see projects they are not on',
+  NOT EXISTS (SELECT 1 FROM projects WHERE id = 'd0000000-0000-4000-8000-000000000003'));
+SELECT tests.check('staff have no money permission of their own', NOT private.can('money.view'));
+RESET ROLE;
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000011');
+SET LOCAL ROLE authenticated;
+SELECT tests.check('leads see every cost in their company',
+  (SELECT count(*) FROM project_costs WHERE title IN ('Panels', 'Cable')) = 2);
+RESET ROLE;
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-0000000000ad');
+SET LOCAL ROLE authenticated;
+SELECT set_role_permissions('[{"role":"member","permission":"money.view","allowed":false}]');
+RESET ROLE;
+
+SELECT tests.sign_in('a0000000-0000-4000-8000-000000000052');
+SET LOCAL ROLE authenticated;
+SELECT tests.check('an admin can hide the money from team members',
+  NOT EXISTS (SELECT 1 FROM project_costs WHERE title = 'Panels'));
 RESET ROLE;
 
 ROLLBACK;

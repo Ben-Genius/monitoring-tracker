@@ -61,6 +61,7 @@ export default function EditProjectModal({ project, open, onClose }: { project: 
     const canComplete = can('project.complete', project);
     const canMove = can('project.move_company', project) && companies.length > 1;
     const lockSynced = fromBaserow || !canDetails;
+    const seesMoney = can('money.view', project);
 
     const { register, handleSubmit, reset, watch, formState: { errors, isSubmitting, isDirty } } = useForm<Form>({ resolver: zodResolver(schema) });
     useEffect(() => { if (open) { reset(fromProject(project)); setSaveError(null); } }, [open, project, reset]);
@@ -79,6 +80,7 @@ export default function EditProjectModal({ project, open, onClose }: { project: 
         ...(!canDetails ? ['service_type', 'start_date', 'expected_handover'] as const : []),
         ...(statusLocked ? ['status'] as const : []),
         ...(!canMove ? ['company_id'] as const : []),
+        ...(!seesMoney ? ['contract_value', 'budget'] as const : []),
     ]);
 
     const onSubmit = async (data: Form) => {
@@ -152,12 +154,14 @@ export default function EditProjectModal({ project, open, onClose }: { project: 
                     <Field id="ep-handover" label="Expected handover" required error={errors.expected_handover?.message}>
                         <input id="ep-handover" type="date" {...register('expected_handover')} disabled={!canDetails} className={fieldCls} />
                     </Field>
+                    {seesMoney && <>
                     <Field id="ep-value" label="Contract value (GHS)" error={errors.contract_value?.message} hint={baserowHint}>
                         <input id="ep-value" type="number" inputMode="decimal" min={0} step="0.01" {...register('contract_value', { valueAsNumber: true })} disabled={lockSynced} className={fieldCls} />
                     </Field>
                     <Field id="ep-budget" label="Budget (GHS)" error={errors.budget?.message} hint={baserowHint ?? 'Leave empty for no budget.'}>
                         <input id="ep-budget" type="number" inputMode="decimal" min={0} step="0.01" {...register('budget', { valueAsNumber: true })} disabled={lockSynced} className={fieldCls} />
                     </Field>
+                    </>}
                 </div>
 
                 {movingTo && teamCount > 0 && (

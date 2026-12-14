@@ -139,8 +139,8 @@ RESET ROLE;
 
 SELECT tests.sign_in('a0000000-0000-4000-8000-000000000052');
 SET LOCAL ROLE authenticated;
-SELECT tests.check('other staff can read the costs',
-  (SELECT count(*) FROM project_costs WHERE project_id = 'd0000000-0000-4000-8000-000000000001') = 2);
+SELECT tests.check('staff not on the project cannot see its costs',
+  (SELECT count(*) FROM project_costs WHERE project_id = 'd0000000-0000-4000-8000-000000000001') = 0);
 SELECT tests.refused('staff who do not own the project cannot record costs',
   $$INSERT INTO project_costs (project_id, title, amount) VALUES ('d0000000-0000-4000-8000-000000000001', 'Fuel', 300)$$);
 SELECT tests.check('staff who do not own the project cannot change costs',

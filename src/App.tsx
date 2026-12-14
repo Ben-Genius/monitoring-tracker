@@ -36,6 +36,7 @@ const PermissionsPage = lazy(routeChunks['/permissions']);
 // Layout
 import DashboardLayout from './components/layout/DashboardLayout';
 import ProtectedRoute from './features/auth/components/ProtectedRoute';
+import PageGuard from './features/auth/components/PageGuard';
 
 /** Shown while a route chunk is being fetched. */
 function RouteFallback() {
@@ -115,20 +116,20 @@ function App() {
                                 }
                             >
                                 <Route path="/dashboard" element={<DashboardPage />} />
-                                <Route path="/my-work" element={<MyWorkPage />} />
+                                <Route path="/my-work" element={<PageGuard path="/my-work"><MyWorkPage /></PageGuard>} />
                                 <Route path="/tasks" element={<TaskBoardPage />} />
-                                <Route path="/workload" element={<WorkloadPage />} />
+                                <Route path="/workload" element={<PageGuard path="/workload"><WorkloadPage /></PageGuard>} />
                                 <Route path="/projects" element={<ProjectsPage />} />
                                 <Route path="/projects/:id" element={<ProjectDetailPage />} />
-                                <Route path="/analytics" element={<AnalyticsPage />} />
-                                <Route path="/brief" element={<BriefPage />} />
+                                <Route path="/analytics" element={<PageGuard path="/analytics"><AnalyticsPage /></PageGuard>} />
+                                <Route path="/brief" element={<PageGuard path="/brief"><BriefPage /></PageGuard>} />
                                 <Route path="/pipeline" element={<Navigate to="/dashboard" replace />} />
                                 <Route path="/reports" element={<Navigate to="/dashboard" replace />} />
                                 <Route path="/settings" element={<SettingsPage />} />
-                                <Route path="/approvals" element={<ApprovalsPage />} />
-                                <Route path="/users" element={<UserManagementPage />} />
-                                <Route path="/audit" element={<AuditPage />} />
-                                <Route path="/permissions" element={<PermissionsPage />} />
+                                <Route path="/approvals" element={<PageGuard path="/approvals"><ApprovalsPage /></PageGuard>} />
+                                <Route path="/users" element={<PageGuard path="/users"><UserManagementPage /></PageGuard>} />
+                                <Route path="/audit" element={<PageGuard path="/audit"><AuditPage /></PageGuard>} />
+                                <Route path="/permissions" element={<PageGuard path="/permissions"><PermissionsPage /></PageGuard>} />
                             </Route>
 
                             {/* Catch all */}

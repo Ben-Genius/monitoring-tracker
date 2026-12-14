@@ -94,7 +94,9 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
 
                                     {/* Contract Value */}
                                     <td className="whitespace-nowrap px-3 py-3.5 tabular-nums">
-                                        {contractVal > 0 ? (
+                                        {!p.money_visible ? (
+                                            <span className={cn('text-xs font-medium', tx.faint)} title="You don’t have permission to see this project’s money">–</span>
+                                        ) : contractVal > 0 ? (
                                             <span className={cn('font-semibold', tx.ink)}>
                                                 {formatCurrencyCompact(contractVal)}
                                             </span>
@@ -105,7 +107,9 @@ export default function ProjectTable({ projects, showCompany }: ProjectTableProp
 
                                     {/* Margin */}
                                     <td className="whitespace-nowrap px-3 py-3.5 tabular-nums text-xs">
-                                        {p.margin === null ? (
+                                        {!p.money_visible ? (
+                                            <span className={tx.faint} title="You don’t have permission to see this project’s money">–</span>
+                                        ) : p.margin === null ? (
                                             <span className={tx.faint}>No cost</span>
                                         ) : (
                                             <span

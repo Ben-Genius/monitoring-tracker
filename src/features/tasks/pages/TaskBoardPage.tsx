@@ -104,6 +104,7 @@ export default function TaskBoardPage() {
     const expand = (stage: Task['stage']) => setExpanded(prev => new Set(prev).add(stage));
     // Staff open on their own work; coordinators open on everything.
     const [mineOnly, setMineOnly] = useState(isStaff);
+    const hasOthersTasks = useMemo(() => !!user && !!tasks?.some(t => t.assignee_id !== user.id && !t.assignees?.some(a => a.user.id === user.id)), [tasks, user]);
     const [mobileStage, setMobileStage] = useState<Task['stage']>('in_progress');
     useEffect(() => { setMineOnly(user?.role === 'employee'); }, [user?.role]);
     // People who report to this user. "My team" only appears when there are some.
@@ -303,7 +304,8 @@ export default function TaskBoardPage() {
                         className="h-10 w-full rounded-[8px] border border-line bg-surface pl-9 pr-3 text-sm text-ink outline-none placeholder:text-ink-muted focus:border-progress dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400"
                     />
                 </label>
-                <button
+                {/* Staff see only their own tasks, plus everything on projects they own; the switch matters only then. */}
+                {(!isStaff || hasOthersTasks) && <button
                     type="button"
                     onClick={toggleMine}
                     aria-pressed={mineOnly}
@@ -313,7 +315,7 @@ export default function TaskBoardPage() {
                     )}
                 >
                     <UserRound className="h-4 w-4" aria-hidden /> My tasks
-                </button>
+                </button>}
                 {team.size > 0 && (
                     <button
                         type="button"

@@ -133,7 +133,11 @@ export default function ProjectDetailPage() {
     const cost = money.spent;
     // A margin with no recorded cost would read as 100%, so it is left empty instead.
     const margin = money.marginToDate;
-    const canManageCosts = can('costs.record', project);
+    // Money (figures, the Costs tab, cost history) only for people who may see it.
+    const seesMoney = can('money.view', project);
+    // Staff see only their own tasks on a project they don't own (the database limits it), so the page says so.
+    const ownWorkOnly = user?.role === 'employee' && project.engineer_id !== user.id;
+    const canManageCosts = seesMoney && can('costs.record', project);
     // Approvals can only move an active project to completed (see useUpdateApproval).
     // The owner runs the project, so they may ask too; a lead or admin approves.
     const canRequestCompletion = ['active', 'on_hold', 'scheduled'].includes(project.status) && can('project.request_close_out', project);
@@ -246,7 +250,8 @@ export default function ProjectDetailPage() {
                 <CloseOutStatus project={project} canRequest={canRequestCompletion} onRequestAgain={() => setIsCloseOutOpen(true)} />
 
                 {/* Key figures: each fact appears once on the page. */}
-                <dl className={cn(card, 'grid grid-cols-2 gap-x-6 gap-y-5 p-5 lg:grid-cols-5')}>
+                <dl className={cn(card, 'grid grid-cols-2 gap-x-6 gap-y-5 p-5', seesMoney ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
+                    {seesMoney && <>
                     <Figure label="Contract value" value={contract > 0 ? formatCurrency(contract) : 'Not set'} faint={contract === 0} />
                     <Figure
                         label="Cost to date"
@@ -258,6 +263,7 @@ export default function ProjectDetailPage() {
                             margin !== null && `${margin.toFixed(1)}% margin`,
                         ].filter(Boolean).join(' · ')}
                     />
+                    </>}
                     <Figure
                         label="Dates"
                         value={project.expected_handover ? `Handover ${formatDate(project.expected_handover)}` : 'No handover date'}
@@ -265,7 +271,7 @@ export default function ProjectDetailPage() {
                         sub={project.start_date ? `Started ${formatDate(project.start_date)}` : undefined}
                     />
                     <div className="min-w-0">
-                        <dt className={cn('text-[12px]', tx.muted)}>Tasks done</dt>
+                        <dt className={cn('text-[12px]', tx.muted)}>{ownWorkOnly ? 'Your tasks done' : 'Tasks done'}</dt>
                         <dd className="mt-0.5">
                             {tasksLoading ? <span className={cn('text-[14px]', tx.muted)}>Loading…</span> : stats.total === 0 ? (
                                 <span className={cn('text-[14px]', tx.muted)}>No tasks yet</span>
@@ -297,8 +303,8 @@ export default function ProjectDetailPage() {
                     <TabsList label="Project sections" className="flex w-max justify-start gap-1 rounded-[10px] border border-line bg-surface p-1 dark:border-slate-800 dark:bg-slate-900">
                         {[
                             { id: 'overview', label: 'Overview' },
-                            { id: 'tasks', label: 'Tasks', count: tasks.length },
-                            { id: 'costs', label: 'Costs' },
+                            { id: 'tasks', label: ownWorkOnly ? 'Your tasks' : 'Tasks', count: tasks.length },
+                            ...(seesMoney ? [{ id: 'costs', label: 'Costs' }] : []),
                             { id: 'discussion', label: 'Discussion', count: comments.length },
                             { id: 'activity', label: 'Activity' },
                             { id: 'files', label: 'Files', count: attachments.length },
@@ -459,9 +465,9 @@ export default function ProjectDetailPage() {
                 </TabsContent>
 
                 {/* --- Costs --- */}
-                <TabsContent value="costs" className="mt-0 outline-none">
+                {seesMoney && <TabsContent value="costs" className="mt-0 outline-none">
                     <ProjectCosts project={project} canManage={canManageCosts} />
-                </TabsContent>
+                </TabsContent>}
 
                 {/* --- Discussion --- */}
                 <TabsContent value="discussion" className="mt-0 outline-none">
@@ -502,7 +508,7 @@ export default function ProjectDetailPage() {
                     <section aria-labelledby="act-heading" className={cn(card, 'p-5 md:p-6')}>
                         <h2 id="act-heading" className={cn('text-[17px] font-semibold', tx.ink)}>Change history</h2>
                         <p className={cn('text-[13px]', tx.muted)}>Every change to this project and who made it.</p>
-                        <div className="mt-4"><AuditFeed entityType="project" entityId={id} /></div>
+                        <div className="mt-4"><AuditFeed entityType="project" entityId={id} hideMoney={!seesMoney} /></div>
                     </section>
                 </TabsContent>
 

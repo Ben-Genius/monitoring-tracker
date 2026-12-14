@@ -7,6 +7,7 @@ import { formatDate, formatRelativeTime } from '@/lib/utils';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useCreateApproval, useProjectCloseOutRequest } from '@/features/approvals/hooks/useApprovals';
 import CloseOutSummary from './CloseOutSummary';
+import { useCan } from '@/hooks/usePermissions';
 import { useProjectReadiness } from '../hooks/useProjectReadiness';
 import type { Project } from '../hooks/useProjects';
 
@@ -22,9 +23,11 @@ const primaryBtn = 'bg-ink text-white hover:bg-ink/90 dark:bg-slate-100 dark:tex
 export function CloseOutDialog({ project, open, onClose }: { project: Project; open: boolean; onClose: () => void }) {
     const { user } = useAuth();
     const create = useCreateApproval();
+    const { can } = useCan();
     const { data: readiness } = useProjectReadiness(project.id, open);
     const [note, setNote] = useState('');
-    const gaps = readiness?.gaps ?? [];
+    const showMoney = can('money.view', project);
+    const gaps = [...(readiness?.gaps ?? []), ...(showMoney ? readiness?.moneyGaps ?? [] : [])];
 
     const submit = async () => {
         if (!user) return;
@@ -74,7 +77,7 @@ export function CloseOutDialog({ project, open, onClose }: { project: Project; o
                     <p className="text-[12.5px] text-ink-muted dark:text-slate-400">
                         {gaps.length ? 'Some things are still open. You can finish them first, or explain in the note.' : 'Nothing is outstanding.'}
                     </p>
-                    <div className="mt-1"><CloseOutSummary projectId={project.id} /></div>
+                    <div className="mt-1"><CloseOutSummary projectId={project.id} showMoney={showMoney} /></div>
                 </section>
 
                 <div className="space-y-1.5">

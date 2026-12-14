@@ -38,16 +38,21 @@ export interface ProjectRow extends Project {
     margin: number | null;
     /** Share of the budget spent so far; null without a budget. */
     budget_used: number | null;
+    /** False when this person may not see the project's money (Roles and permissions); the figures are then blanked. */
+    money_visible: boolean;
 }
 
-export function toProjectRow(p: Project): ProjectRow {
+export function toProjectRow(p: Project, moneyVisible = true): ProjectRow {
     const tasks = p.tasks ?? [];
     const done = tasks.filter(t => t.stage === 'completed').length;
     const blocked = tasks.filter(t => t.stage === 'blockers').length;
     const open = tasks.length - done;
     const money = summariseCosts(p);
+    const hidden = moneyVisible ? {} : { contract_value: 0, budget: null, actual_cost: 0 };
     return {
         ...p,
+        ...hidden,
+        money_visible: moneyVisible,
         company_name: p.company?.name ?? '',
         owner_name: p.owner?.name ?? '',
         owner_label: p.owner ? `${p.owner.name}${p.owner.deactivated_at ? ' (has left)' : ''}` : 'No owner',
@@ -58,7 +63,7 @@ export function toProjectRow(p: Project): ProjectRow {
         total_tasks: tasks.length,
         progress: tasks.length ? Math.round((done / tasks.length) * 100) : 0,
         attention: blocked * 1000 + open,
-        margin: money.marginToDate,
-        budget_used: money.budget !== null ? (money.spent / money.budget) * 100 : null,
+        margin: moneyVisible ? money.marginToDate : null,
+        budget_used: moneyVisible && money.budget !== null ? (money.spent / money.budget) * 100 : null,
     };
 }

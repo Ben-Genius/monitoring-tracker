@@ -22,7 +22,7 @@ function Check({ ok, warn, label, detail }: { ok: boolean; warn?: boolean; label
     );
 }
 
-export default function CloseOutSummary({ projectId }: { projectId: string }) {
+export default function CloseOutSummary({ projectId, showMoney = true }: { projectId: string; showMoney?: boolean }) {
     const { data: r, isLoading, isError } = useProjectReadiness(projectId);
 
     if (isLoading) return <div className="h-40 animate-pulse rounded-[10px] bg-paper dark:bg-slate-800/50" aria-label="Checking the project" />;
@@ -51,6 +51,7 @@ export default function CloseOutSummary({ projectId }: { projectId: string }) {
                     label="Milestones"
                     detail={milestones.total === 0 ? 'No milestones on this project' : milestones.open === 0 ? `All ${milestones.total} done` : `${milestones.total - milestones.open} of ${milestones.total} done`}
                 />
+                {showMoney && <>
                 <Check
                     ok={money.committed === 0}
                     label="Outstanding costs"
@@ -64,6 +65,7 @@ export default function CloseOutSummary({ projectId }: { projectId: string }) {
                         ? `No budget set${money.spent ? ` · ${formatCurrencyCompact(money.spent)} spent` : ''}`
                         : `${formatCurrencyCompact(money.spent + money.committed)} of ${formatCurrencyCompact(money.budget)}${money.overBudget ? ' — over budget' : ''}${money.marginToDate !== null ? ` · ${money.marginToDate.toFixed(1)}% margin so far` : ''}`}
                 />
+                </>}
             </ul>
         </div>
     );

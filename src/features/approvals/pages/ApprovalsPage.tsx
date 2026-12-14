@@ -408,7 +408,7 @@ function ReviewPanel({ approval: a, queue, onClose, onNavigate, onOpenTask }: {
                             <section>
                                 <h3 className="text-sm font-semibold text-ink dark:text-slate-100">Where the project stands now</h3>
                                 <p className="text-[12.5px] text-ink-muted dark:text-slate-400">Live figures, not a snapshot from when it was sent.</p>
-                                <CloseOutSummary projectId={a.project_id} />
+                                <CloseOutSummary projectId={a.project_id} showMoney={can('money.view', a.project)} />
                             </section>
                             {pending && <p className="text-[12.5px] text-ink-muted dark:text-slate-400">Approving moves the project to Completed. Sending it back keeps it active and shows your note on the project page.</p>}
                         </>

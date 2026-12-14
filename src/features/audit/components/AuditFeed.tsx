@@ -88,8 +88,22 @@ export function AuditList({ entries, showEntity }: { entries: AuditEntry[]; show
 }
 
 /** The history of one task, project or milestone. */
-export function AuditFeed({ entityType, entityId, emptyText }: { entityType: string; entityId: string; emptyText?: string }) {
-    const { data: entries, isLoading, isError } = useAuditLog(entityType, entityId);
+const MONEY_FIELDS = ['contract_value', 'budget', 'actual_cost'];
+
+/** Takes contract value, budget and cost changes out of a history, for people who may not see the money. */
+function withoutMoney(entries: AuditEntry[]): AuditEntry[] {
+    return entries.flatMap(e => {
+        if (/^Cost "/.test(e.summary) || (e.field && MONEY_FIELDS.includes(e.field))) return [];
+        if (!e.changes || !MONEY_FIELDS.some(f => f in e.changes!)) return [e];
+        const changes = Object.fromEntries(Object.entries(e.changes).filter(([k]) => !MONEY_FIELDS.includes(k)));
+        if (!Object.keys(changes).length && e.action === 'updated') return [];
+        return [{ ...e, changes }];
+    });
+}
+
+export function AuditFeed({ entityType, entityId, emptyText, hideMoney }: { entityType: string; entityId: string; emptyText?: string; hideMoney?: boolean }) {
+    const { data: raw, isLoading, isError } = useAuditLog(entityType, entityId);
+    const entries = raw && hideMoney ? withoutMoney(raw) : raw;
 
     if (isLoading) return <div className="flex items-center justify-center py-10"><LoadingSpinner size="md" /></div>;
     if (isError) return <p className="py-6 text-sm text-slate-500 dark:text-slate-400">The history couldn’t be loaded. Try again in a moment.</p>;

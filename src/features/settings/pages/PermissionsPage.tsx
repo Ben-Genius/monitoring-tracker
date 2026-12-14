@@ -193,7 +193,7 @@ export default function PermissionsPage() {
                 </div>
                 <div>
                     <p className="font-semibold text-ink dark:text-slate-200">What each role sees doesn’t change here</p>
-                    <p className="mt-1">Admins, executives and PAs see every company; project leads and staff see their own. A role’s permissions apply to what it can see.</p>
+                    <p className="mt-1">Admins, executives and PAs see every company, and project leads see their own. Staff see only the projects they’re on and the tasks assigned to them, plus every task on projects they own. A role’s permissions apply to what it can see.</p>
                 </div>
                 <div>
                     <p className="font-semibold text-ink dark:text-slate-200">Enforced everywhere</p>
