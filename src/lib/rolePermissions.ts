@@ -1,4 +1,4 @@
-import type { Role } from './permissions';
+import { worksFor, type Role } from './permissions';
 
 /**
  * Permissions an admin can change in Settings → Roles and permissions.
@@ -91,7 +91,7 @@ export function roleAllows(settings: PermissionSettings, role: Role | Grantee, p
     return !!entry && entry.default_roles.includes(role) && entry.applies_to.includes(role);
 }
 
-export type PermissionActor = { id: string; role: Role; company_id?: string | null; deactivated_at?: string | null } | null | undefined;
+export type PermissionActor = { id: string; role: Role; company_id?: string | null; company_ids?: string[]; deactivated_at?: string | null } | null | undefined;
 export type PermissionProject = {
     engineer_id?: string | null;
     company_id?: string | null;
@@ -108,7 +108,7 @@ const SEES_ALL: Role[] = ['admin', 'executive', 'pa'];
 export function decide(settings: PermissionSettings, user: PermissionActor, perm: PermissionKey, project?: PermissionProject): boolean {
     if (!user || user.deactivated_at) return false;
     if (roleAllows(settings, user.role, perm)
-        && (!project || SEES_ALL.includes(user.role) || (!!user.company_id && user.company_id === project.company_id))) {
+        && (!project || SEES_ALL.includes(user.role) || worksFor(user, project.company_id))) {
         return true;
     }
     if (!project) return false;

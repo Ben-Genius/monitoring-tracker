@@ -12,7 +12,7 @@ import { roleLabel } from '@/lib/roles';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { cn } from '@/lib/utils';
-import { canAdminister } from '@/lib/permissions';
+import { canAdminister, companiesOf } from '@/lib/permissions';
 import { useCreateFromTemplate, useProjectTemplates } from '../hooks/useTemplates';
 
 const projectSchema = z.object({
@@ -44,7 +44,8 @@ interface CreateProjectModalProps {
 export default function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
     const { user } = useAuth();
     const createProject = useCreateProject();
-    const canChooseCompany = canAdminister(user);
+    // Admins pick any company; people who work for several pick among theirs (the list is already limited to those).
+    const canChooseCompany = canAdminister(user) || companiesOf(user).length > 1;
     const { data: companies } = useCompanies();
     const only = useOnlyCompany();
     const [saveError, setSaveError] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export default function CreateProjectModal({ open, onClose }: CreateProjectModal
     // The owner must work in the project's company (the database checks this too).
     const companyId = watch('company_id');
     const { data: people = [] } = useUsers(companyId || undefined);
-    const owners = companyId ? people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_id === companyId) : [];
+    const owners = companyId ? people.filter(p => !p.deactivated_at && p.role !== 'executive' && p.company_ids.includes(companyId)) : [];
     const [team, setTeam] = useState<string[]>([]);
     useEffect(() => { setValue('engineer_id', ''); setTeam([]); }, [companyId, setValue]);
     const ownerId = watch('engineer_id');

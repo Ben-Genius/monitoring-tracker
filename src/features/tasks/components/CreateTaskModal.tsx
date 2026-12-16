@@ -11,7 +11,7 @@ import { useCreateTask, CreateTaskInput } from '../hooks/useTasks';
 import { useProjects } from '@/features/projects/hooks/useProjects';
 import { useUsers } from '@/features/users/hooks/useUsers';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { canViewAllCompanies } from '@/lib/permissions';
+import { canViewAllCompanies, companiesOf } from '@/lib/permissions';
 
 const taskSchema = z.object({
     title: z.string().trim().min(1, 'Enter a title for the task.'),
@@ -43,7 +43,8 @@ export default function CreateTaskModal({ open, onClose, initialProjectId, forSe
     const { user } = useAuth();
     const createTask = useCreateTask();
     const canSeeAllCompanies = canViewAllCompanies(user);
-    const { data: projects } = useProjects(canSeeAllCompanies ? undefined : user?.company_id);
+    // Someone who works for several companies picks from all of theirs (the database limits the list).
+    const { data: projects } = useProjects(canSeeAllCompanies || companiesOf(user).length > 1 ? undefined : user?.company_id);
     const [saveError, setSaveError] = useState<string | null>(null);
 
     const { register, handleSubmit, control, formState: { errors, isSubmitting }, reset, watch, setValue, getValues } = useForm<TaskFormData>({

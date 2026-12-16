@@ -10,6 +10,19 @@ interface User {
     organization_id?: string | null;
     /** Set when an admin turns off this person's access. */
     deactivated_at?: string | null;
+    /** Their home company first, then any others an admin added (shared services). */
+    company_ids?: string[];
+}
+
+/** The profile row plus the other companies the person works for. */
+async function loadProfile(id: string): Promise<User | null> {
+    const { data: profile } = await supabase.from('users').select('*').eq('id', id).single();
+    if (!profile) return null;
+    // Missing before the migration is applied: then they work for their home company only.
+    const { data: extra } = await supabase.from('user_companies').select('company_id').eq('user_id', id);
+    const home = (profile as User).company_id;
+    const others = (extra ?? []).map(r => r.company_id as string).filter(c => c !== home);
+    return { ...(profile as User), company_ids: [...(home ? [home] : []), ...others] };
 }
 
 /** The ban on the login blocks new sign-ins; this ends a session that is still open. */
@@ -45,11 +58,7 @@ export const useAuthStore = create<AuthState>((set) => ({
             const { data: { session } } = await supabase.auth.getSession();
             if (session?.user) {
                 // Fetch user profile
-                const { data: profile } = await supabase
-                    .from('users')
-                    .select('*')
-                    .eq('id', session.user.id)
-                    .single();
+                const profile = await loadProfile(session.user.id);
 
                 if (profile && (profile as User).deactivated_at) {
                     await supabase.auth.signOut();
@@ -114,11 +123,7 @@ export const useAuthStore = create<AuthState>((set) => ({
             if (error) throw /banned/i.test(error.message) ? new Error(DEACTIVATED_MESSAGE) : error;
 
             if (data.user) {
-                const { data: profile } = await supabase
-                    .from('users')
-                    .select('*')
-                    .eq('id', data.user.id)
-                    .single();
+                const profile = await loadProfile(data.user.id);
 
                 if (profile && (profile as User).deactivated_at) {
                     await supabase.auth.signOut();
